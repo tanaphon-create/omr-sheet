@@ -52,7 +52,8 @@ function rows(t) {
   if (CACHE[t]) return CACHE[t];
   if (t === 'users') { const c = SC.get('rows_users'); if (c) { try { return (CACHE[t] = JSON.parse(c)); } catch (x) {} } }
   const v = sheet(t).getDataRange().getDisplayValues(), h = v.shift();
-  const arr = v.map((r, i) => { const o = { _row: i + 2 }; h.forEach((k, j) => (o[k] = r[j])); return o; });
+  const seen = {};
+  const arr = v.map((r, i) => { const o = { _row: i + 2 }; h.forEach((k, j) => (o[k] = r[j])); return o; }).filter((o) => o.id && !(t === 'users' && seen[o.id]) && (seen[o.id] = 1));
   if (t === 'users') { const j = JSON.stringify(arr); if (j.length < 95000) SC.put('rows_users', j, 21600); }
   return (CACHE[t] = arr);
 }
@@ -82,10 +83,12 @@ function rowsWhere(t, col, value) {
 const resultsOf = (examId) => rowsWhere('results', 2, examId);   // คอลัมน์ B = examId
 const resultsOwnedBy = (owner) => rowsWhere('results', 3, owner); // คอลัมน์ C = owner
 const examsOwnedBy = (owner) => rowsWhere('exams', 2, owner);     // คอลัมน์ B = owner
+// อัปเดตแถวเดิม (row) หรือเพิ่มแถวใหม่ด้วย appendRow (ปลอดภัยเมื่อบันทึกพร้อมกันหลายคน)
 function put(t, o, row) {
-  const sh = sheet(t), vals = [TABS[t].map((k) => (o[k] == null ? '' : String(o[k])))];
-  const r = row || sh.getLastRow() + 1;
-  sh.getRange(r, 1, 1, vals[0].length).setNumberFormat('@').setValues(vals);
+  const sh = sheet(t), vals = TABS[t].map((k) => (o[k] == null ? '' : String(o[k])));
+  let r = row;
+  if (r) sh.getRange(r, 1, 1, vals.length).setNumberFormat('@').setValues([vals]);
+  else { sh.appendRow(vals.map((v) => (/^[0-9+\-=@.]/.test(v) ? "'" + v : v))); r = 0; } // ' = เก็บเป็นข้อความ (เลข 0 นำหน้าไม่หาย)
   delete CACHE[t];
   if (t === 'users') SC.remove('rows_users');
   if (t === 'exams' || t === 'results') bust(o.owner);
@@ -93,7 +96,7 @@ function put(t, o, row) {
 }
 function del(t, rowsToDel) {
   const sh = sheet(t);
-  rowsToDel.sort((a, b) => b - a).forEach((r) => sh.deleteRow(r));
+  rowsToDel.filter(Boolean).forEach((r) => sh.getRange(r, 1, 1, TABS[t].length).clearContent()); // ล้างแทนลบ: แถวอื่นไม่เลื่อนตำแหน่ง
   delete CACHE[t];
   if (t === 'users') SC.remove('rows_users');
 }
@@ -132,6 +135,7 @@ function checkStatus(u, asAuth) {
   if (u.status === 'suspended') fail('บัญชีนี้ถูกระงับการใช้งาน — ติดต่อผู้ดูแลระบบ', !!asAuth);
 }
 function touch(u, force) {
+  if (!u._row) return; // เพิ่งสร้าง (ยังไม่รู้แถว) — lastSeen ตั้งไว้แล้วตอนสร้าง
   const last = Date.parse(u.lastSeen || '') || 0;
   if (!force && Date.now() - last < 30 * 60000) return;
   u.lastSeen = now(); put('users', u, u._row);
@@ -172,7 +176,8 @@ function examSummariesRaw(ownerId) {
 }
 
 /* ───── คำสั่ง ───── */
-const WRITES = ['google', 'register', 'adminSetStatus', 'sheetLink', 'sheetUnlink', 'password', 'saveExam', 'deleteExam', 'saveResults', 'deleteResults', 'adminResetPassword', 'adminDeleteUser', 'adminSetReg'];
+// saveResults/deleteResults ไม่ต้องล็อก: เพิ่มแถวด้วย appendRow และลบด้วยการล้างแถว (ตำแหน่งแถวคงที่)
+const WRITES = ['google', 'register', 'adminSetStatus', 'sheetLink', 'sheetUnlink', 'password', 'saveExam', 'deleteExam', 'adminResetPassword', 'adminDeleteUser', 'adminSetReg'];
 let AFTER = []; // งานที่ทำหลังปล่อยล็อก
 function route(p) {
   const lock = LockService.getScriptLock(), w = WRITES.indexOf(p.a) >= 0;
@@ -288,8 +293,9 @@ function run(p) {
           ans: String(r.ans || '').slice(0, 200), score: +r.score || 0, updated: t };
         // คะแนนข้อเขียน: ถ้าไม่ส่งมา (เช่น ตรวจปรนัยซ้ำ) ให้คงค่าเดิมไว้
         o.extra = Array.isArray(r.w) ? JSON.stringify({ w: r.w.slice(0, 40).map((v) => (v === '' || v == null ? '' : +v)) }) : (x ? x.extra : '');
-        if (x) { o.id = x.id; o.created = x.created; put('results', o, x._row); Object.assign(x, o); }
-        else { o.id = uid(); o.created = t; o._row = put('results', o); all.push(o); }
+        if (x && !x._row) { const f = findRow('results', x.id); x._row = f ? f._row : 0; }
+        if (x && x._row) { o.id = x.id; o.created = x.created; put('results', o, x._row); Object.assign(x, o); }
+        else { o.id = uid(); o.created = t; put('results', o); o._row = 0; all.push(o); }
         saved.push(clean(o));
       });
       if (p.sheetRows && p.sheetRows.length) AFTER.push(() => writeSheetRows(e, p.sheetHeader, p.sheetRows));
