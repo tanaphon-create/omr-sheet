@@ -23,38 +23,45 @@ const TABS = {
   exams: ['id', 'owner', 'title', 'data', 'created', 'updated'],
   results: ['id', 'examId', 'owner', 'sid', 'name', 'set', 'ans', 'score', 'created', 'updated', 'extra'],
 };
+let SS = null;
+const CACHE = {};
 function db() {
-  let id = P.getProperty('SHEET_ID'), ss;
-  if (id) { try { ss = SpreadsheetApp.openById(id); } catch (x) { ss = null; } }
-  if (!ss) {
-    ss = SpreadsheetApp.create('ตรวจไว — ฐานข้อมูล');
-    P.setProperty('SHEET_ID', ss.getId());
-  }
+  if (SS) return SS;
+  const id = P.getProperty('SHEET_ID');
+  if (id) { try { SS = SpreadsheetApp.openById(id); } catch (x) { SS = null; } }
+  if (SS && P.getProperty('DB_READY') === '2') return SS;
+  if (!SS) { SS = SpreadsheetApp.create('ตรวจไว — ฐานข้อมูล'); P.setProperty('SHEET_ID', SS.getId()); }
   for (const t in TABS) {
-    let sh = ss.getSheetByName(t);
+    let sh = SS.getSheetByName(t);
     if (!sh) {
-      sh = ss.insertSheet(t);
+      sh = SS.insertSheet(t);
       sh.getRange(1, 1, 1, TABS[t].length).setValues([TABS[t]]).setFontWeight('bold');
       sh.setFrozenRows(1);
-      sh.getRange('A:Z').setNumberFormat('@');
     }
+    sh.getRange(1, 1, sh.getMaxRows(), TABS[t].length).setNumberFormat('@'); // เก็บเป็นข้อความ (เลข 0 นำหน้าไม่หาย)
   }
-  const def = ss.getSheetByName('Sheet1') || ss.getSheetByName('แผ่น1') || ss.getSheetByName('ชีต1');
-  if (def && ss.getSheets().length > 1) ss.deleteSheet(def);
-  return ss;
+  const def = SS.getSheetByName('Sheet1') || SS.getSheetByName('แผ่น1') || SS.getSheetByName('ชีต1');
+  if (def && SS.getSheets().length > 1) SS.deleteSheet(def);
+  P.setProperty('DB_READY', '2');
+  return SS;
 }
+function sheet(t) { return db().getSheetByName(t); }
 function rows(t) {
-  const sh = db().getSheetByName(t), v = sh.getDataRange().getValues(), h = v.shift();
-  return v.map((r, i) => { const o = { _row: i + 2 }; h.forEach((k, j) => (o[k] = r[j])); return o; });
+  if (CACHE[t]) return CACHE[t];
+  const v = sheet(t).getDataRange().getDisplayValues(), h = v.shift();
+  return (CACHE[t] = v.map((r, i) => { const o = { _row: i + 2 }; h.forEach((k, j) => (o[k] = r[j])); return o; }));
 }
 function put(t, o, row) {
-  const sh = db().getSheetByName(t), vals = [TABS[t].map((k) => (o[k] == null ? '' : String(o[k])))];
-  if (row) sh.getRange(row, 1, 1, vals[0].length).setValues(vals);
-  else sh.appendRow(vals[0]);
+  const sh = sheet(t), vals = [TABS[t].map((k) => (o[k] == null ? '' : String(o[k])))];
+  const r = row || sh.getLastRow() + 1;
+  sh.getRange(r, 1, 1, vals[0].length).setNumberFormat('@').setValues(vals);
+  delete CACHE[t];
+  return r;
 }
 function del(t, rowsToDel) {
-  const sh = db().getSheetByName(t);
+  const sh = sheet(t);
   rowsToDel.sort((a, b) => b - a).forEach((r) => sh.deleteRow(r));
+  delete CACHE[t];
 }
 const uid = () => Utilities.getUuid().replace(/-/g, '').slice(0, 16);
 const now = () => new Date().toISOString();
@@ -63,7 +70,7 @@ const now = () => new Date().toISOString();
 function hex(bytes) { return bytes.map((b) => ((b + 256) % 256).toString(16).padStart(2, '0')).join(''); }
 function pwHash(salt, pw) {
   let h = salt + ':' + pw;
-  for (let i = 0; i < 500; i++) h = hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, h, Utilities.Charset.UTF_8));
+  for (let i = 0; i < 150; i++) h = hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, h, Utilities.Charset.UTF_8));
   return h;
 }
 function secret() {
@@ -110,7 +117,7 @@ function run(p) {
     }
     case 'login': {
       const u = rows('users').find((x) => x.username === uname);
-      if (!u || pwHash(u.salt, p.password) !== u.hash) { Utilities.sleep(600); fail('ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง'); }
+      if (!u || pwHash(u.salt, p.password) !== u.hash) { Utilities.sleep(300); fail('ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง'); }
       return { ok: true, token: makeToken(u), user: pub(u) };
     }
     case 'me': return { ok: true, user: pub(auth(p)) };
@@ -173,7 +180,7 @@ function run(p) {
         // คะแนนข้อเขียน: ถ้าไม่ส่งมา (เช่น ตรวจปรนัยซ้ำ) ให้คงค่าเดิมไว้
         o.extra = Array.isArray(r.w) ? JSON.stringify({ w: r.w.slice(0, 40).map((v) => (v === '' || v == null ? '' : +v)) }) : (x ? x.extra : '');
         if (x) { o.id = x.id; o.created = x.created; put('results', o, x._row); Object.assign(x, o); }
-        else { o.id = uid(); o.created = t; put('results', o); all.push(o); }
+        else { o.id = uid(); o.created = t; o._row = put('results', o); all.push(o); }
         saved.push(clean(o));
       });
       return { ok: true, results: saved };
