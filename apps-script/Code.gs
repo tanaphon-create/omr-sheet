@@ -47,22 +47,41 @@ function db() {
   return SS;
 }
 function sheet(t) { return db().getSheetByName(t); }
+const SC = CacheService.getScriptCache();
 function rows(t) {
   if (CACHE[t]) return CACHE[t];
+  if (t === 'users') { const c = SC.get('rows_users'); if (c) { try { return (CACHE[t] = JSON.parse(c)); } catch (x) {} } }
   const v = sheet(t).getDataRange().getDisplayValues(), h = v.shift();
-  return (CACHE[t] = v.map((r, i) => { const o = { _row: i + 2 }; h.forEach((k, j) => (o[k] = r[j])); return o; }));
+  const arr = v.map((r, i) => { const o = { _row: i + 2 }; h.forEach((k, j) => (o[k] = r[j])); return o; });
+  if (t === 'users') { const j = JSON.stringify(arr); if (j.length < 95000) SC.put('rows_users', j, 21600); }
+  return (CACHE[t] = arr);
 }
+// หาแถวด้วย TextFinder (ไม่ต้องอ่านทั้งแท็บ)
+function findRow(t, id) {
+  if (CACHE[t]) return CACHE[t].find((x) => x.id === id) || null;
+  const sh = sheet(t), last = sh.getLastRow();
+  if (last < 2 || !id) return null;
+  const f = sh.getRange(2, 1, last - 1, 1).createTextFinder(String(id)).matchEntireCell(true).findNext();
+  if (!f) return null;
+  const r = f.getRow(), v = sh.getRange(r, 1, 1, TABS[t].length).getDisplayValues()[0], o = { _row: r };
+  TABS[t].forEach((k, j) => (o[k] = v[j]));
+  return o;
+}
+function bust(owner) { if (owner) SC.remove('sum_' + owner); }
 function put(t, o, row) {
   const sh = sheet(t), vals = [TABS[t].map((k) => (o[k] == null ? '' : String(o[k])))];
   const r = row || sh.getLastRow() + 1;
   sh.getRange(r, 1, 1, vals[0].length).setNumberFormat('@').setValues(vals);
   delete CACHE[t];
+  if (t === 'users') SC.remove('rows_users');
+  if (t === 'exams' || t === 'results') bust(o.owner);
   return r;
 }
 function del(t, rowsToDel) {
   const sh = sheet(t);
   rowsToDel.sort((a, b) => b - a).forEach((r) => sh.deleteRow(r));
   delete CACHE[t];
+  if (t === 'users') SC.remove('rows_users');
 }
 const uid = () => Utilities.getUuid().replace(/-/g, '').slice(0, 16);
 const now = () => new Date().toISOString();
@@ -116,11 +135,18 @@ function regMode() { const m = P.getProperty('REG_MODE'); return ['code', 'close
 function requireAdmin(p) { const u = auth(p); if (!isAdmin(u)) fail('เฉพาะผู้ดูแลระบบ'); return u; }
 // ชุดข้อสอบที่ผู้ใช้นี้เข้าถึงได้ (เจ้าของ หรือ แอดมิน)
 function examFor(u, id) {
-  const e = rows('exams').find((x) => x.id === id && (x.owner === u.id || isAdmin(u)));
-  if (!e) fail('ไม่พบชุดข้อสอบนี้');
+  const e = findRow('exams', id);
+  if (!e || !(e.owner === u.id || isAdmin(u))) fail('ไม่พบชุดข้อสอบนี้');
   return e;
 }
 function examSummaries(ownerId) {
+  const c = SC.get('sum_' + ownerId);
+  if (c) { try { return JSON.parse(c); } catch (x) {} }
+  const out = examSummariesRaw(ownerId), j = JSON.stringify(out);
+  if (j.length < 95000) SC.put('sum_' + ownerId, j, 21600);
+  return out;
+}
+function examSummariesRaw(ownerId) {
   const cnt = {};
   rows('results').forEach((r) => { if (r.owner === ownerId) cnt[r.examId] = (cnt[r.examId] || 0) + 1; });
   return rows('exams').filter((e) => e.owner === ownerId).map((e) => {
@@ -132,7 +158,7 @@ function examSummaries(ownerId) {
 }
 
 /* ───── คำสั่ง ───── */
-const WRITES = ['google', 'register', 'login', 'me', 'adminSetStatus', 'sheetLink', 'sheetUnlink', 'sheetSync', 'password', 'saveExam', 'deleteExam', 'saveResults', 'deleteResults', 'adminResetPassword', 'adminDeleteUser', 'adminSetReg'];
+const WRITES = ['google', 'register', 'adminSetStatus', 'sheetLink', 'sheetUnlink', 'sheetSync', 'password', 'saveExam', 'deleteExam', 'saveResults', 'deleteResults', 'adminResetPassword', 'adminDeleteUser', 'adminSetReg'];
 function route(p) {
   const lock = LockService.getScriptLock(), w = WRITES.indexOf(p.a) >= 0;
   if (w) lock.waitLock(20000);
@@ -196,6 +222,14 @@ function run(p) {
       return { ok: true, token: makeToken(u), user: pub(u) };
     }
     case 'listExams': return { ok: true, exams: examSummaries(auth(p).id) };
+    case 'boot': { const u = auth(p); touch(u); return { ok: true, user: pub(u), exams: examSummaries(u.id) }; }
+    case 'openExam': {
+      const u = auth(p), e = examFor(u, p.id), d = JSON.parse(e.data);
+      d.id = e.id; d.updated = e.updated;
+      const out = { ok: true, exam: d, results: rows('results').filter((r) => r.examId === e.id).map(clean) };
+      if (e.owner !== u.id) { const o = rows('users').find((x) => x.id === e.owner) || {}; out.owner = { name: o.name || '', username: o.username || '' }; }
+      return out;
+    }
     case 'getExam': {
       const u = auth(p), e = examFor(u, p.id);
       const d = JSON.parse(e.data); d.id = e.id; d.updated = e.updated;
@@ -209,7 +243,7 @@ function run(p) {
       const json = JSON.stringify(data);
       if (json.length > 49000) fail('ข้อมูลชุดนี้ใหญ่เกินไป (ลองใช้โลโก้ไฟล์เล็กลง หรือลดรายชื่อ)');
       const t = now();
-      const e = d.id && rows('exams').find((x) => x.id === d.id && (x.owner === u.id || isAdmin(u)));
+      const e0 = d.id && findRow('exams', d.id), e = e0 && (e0.owner === u.id || isAdmin(u)) ? e0 : null;
       if (e) { put('exams', { id: e.id, owner: e.owner, title: data.title, data: json, created: e.created, updated: t }, e._row); return { ok: true, id: e.id, updated: t }; }
       const id = uid();
       put('exams', { id, owner: u.id, title: data.title, data: json, created: t, updated: t });
@@ -218,7 +252,7 @@ function run(p) {
     case 'deleteExam': {
       const e = examFor(auth(p), p.id);
       del('results', rows('results').filter((r) => r.examId === e.id).map((r) => r._row));
-      del('exams', [e._row]);
+      del('exams', [e._row]); bust(e.owner);
       return { ok: true };
     }
     case 'listResults': {
@@ -245,7 +279,7 @@ function run(p) {
     }
     case 'deleteResults': {
       const e = examFor(auth(p), p.examId), ids = p.ids || [];
-      del('results', rows('results').filter((r) => r.examId === e.id && ids.indexOf(r.id) >= 0).map((r) => r._row));
+      del('results', rows('results').filter((r) => r.examId === e.id && ids.indexOf(r.id) >= 0).map((r) => r._row)); bust(e.owner);
       return { ok: true };
     }
 
@@ -275,7 +309,7 @@ function run(p) {
       if (u.id === me.id) fail('ลบบัญชีของตัวเองไม่ได้');
       del('results', rows('results').filter((r) => r.owner === u.id).map((r) => r._row));
       del('exams', rows('exams').filter((e) => e.owner === u.id).map((e) => e._row));
-      del('users', [u._row]);
+      del('users', [u._row]); bust(u.id);
       return { ok: true };
     }
     case 'adminSetStatus': {
