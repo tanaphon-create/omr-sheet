@@ -1,7 +1,7 @@
 // ตรวจไว — แอปหลัก
-import { call, isDemo, token } from './api.js?v=15';
-import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=15';
-import { analyze, drawOverlay, drawMarks, grayOf, locate, apply, MARK_COLORS } from './omr.js?v=15';
+import { call, isDemo, token } from './api.js?v=17';
+import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=17';
+import { analyze, drawOverlay, drawMarks, grayOf, locate, apply, MARK_COLORS } from './omr.js?v=17';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -47,15 +47,15 @@ function modal(html, { wide = false, onOpen } = {}) {
     const bg = document.createElement('div'); bg.className = 'modal-bg';
     bg.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true">${html}</div>`;
     const prev = document.activeElement;
-    const close = (v) => { bg.remove(); document.removeEventListener('keydown', key); prev && prev.focus && prev.focus(); resolve(v); };
+    const close = (v) => { bg.remove(); if (!document.querySelector('.modal-bg')) document.body.classList.remove('modal-open'); document.removeEventListener('keydown', key); prev && prev.focus && prev.focus(); resolve(v); };
     const key = (e) => { if (e.key === 'Escape') close(null); };
     document.addEventListener('keydown', key);
     bg.addEventListener('mousedown', (e) => { if (e.target === bg) close(null); });
-    document.body.append(bg);
+    document.body.append(bg); document.body.classList.add('modal-open');
     const m = bg.firstElementChild;
     m.addEventListener('click', (e) => { const b = e.target.closest('[data-close]'); if (b) close(b.dataset.close || null); });
     onOpen && onOpen(m, close);
-    const f = m.querySelector('[autofocus], input, select, textarea, button.primary'); f && f.focus();
+    const f = matchMedia('(pointer: coarse)').matches ? m.querySelector('[autofocus]') : m.querySelector('[autofocus], input, select, textarea, button.primary'); f && f.focus({ preventScroll: true });
   });
 }
 const confirmBox = (title, text, ok = 'ยืนยัน', danger = true) => modal(`<h2>${esc(title)}</h2><p style="color:var(--muted);margin:6px 0 0">${text}</p>
@@ -613,7 +613,7 @@ function paneDesign() {
     const gg = geometry(ex);
     if (ex.n > gg.maxQ && gg.maxQ > 0) { toast(`พื้นที่ใส่ปรนัยได้สูงสุด ${gg.maxQ} ข้อ — ปรับจำนวนข้อเป็น ${gg.maxQ}`, 'bad'); ex.n = gg.maxQ; $('#nq').value = ex.n; }
   };
-  const changed = () => { if (!(W.on && W.place === 'bottom')) clampN(); pv(); save(); };
+  const changed = () => { clampN(); pv(); save(); };
   const pane = $('#pane');
   // ผูกช่องทั่วไป
   pane.oninput = (e) => {
@@ -788,10 +788,12 @@ function paneKey() {
 /* ── 3) พิมพ์ ── */
 function panePrint() {
   const ex = S.exam, L = labelsOf(ex), nS = setCount(ex);
+  const fitQ = geometry(ex).maxQ, over = ex.n > fitQ;
   $('#pane').innerHTML = `<div class="split">
     <div class="stack">
       <div class="card pad stack">
         <h2>พิมพ์กระดาษคำตอบ</h2>
+        ${over ? `<div class="badge bad" style="display:flex;white-space:normal;border-radius:10px;padding:8px 12px">กระดาษนี้มีที่ใส่ปรนัยได้ ${fitQ} ข้อ แต่ตั้งไว้ ${ex.n} ข้อ — ข้อ ${fitQ + 1}–${ex.n} จะไม่ถูกพิมพ์และนับเป็นผิด แก้ที่แท็บ “ออกแบบ” (ลดจำนวนข้อ หรือย้ายข้อเขียนไปหน้า 2)</div>` : ''}
         <p style="margin:0;color:var(--muted)">พิมพ์ขนาด <b>A4</b> ตั้งค่าเครื่องพิมพ์เป็น <b>ขนาดจริง (100%)</b> ไม่ย่อ/ขยาย ถ่ายเอกสารต่อได้ตามจำนวนนักเรียน</p>
         <label class="f">จำนวนแผ่นที่จะพิมพ์ครั้งนี้<input class="in" id="cp" type="number" min="1" max="200" value="1" inputmode="numeric" style="max-width:160px"></label>
         ${renderWrittenPage(ex) ? '<label class="switch"><input type="checkbox" id="p2" checked> พิมพ์หน้า 2 (ข้อเขียน) ต่อท้ายทุกแผ่น — เลือกพิมพ์ 2 หน้า (หน้า-หลัง) ที่เครื่องพิมพ์ได้</label>' : ''}
@@ -845,6 +847,7 @@ const hasKey = () => S.exam.keys.some((k) => Array.from({ length: S.exam.n }, (_
 
 function paneScan() {
   const ex = S.exam;
+  syncRosterFromSheet().then((ch) => { if (ch && S.scanMode === 'file' && $('#ql')) drawQueue(); });
   S.scanMode = S.scanMode || 'camera';
   $('#pane').innerHTML = `
     ${hasKey() ? '' : `<div class="card pad" style="margin-bottom:16px;border-color:#f6c88a;background:var(--warn-50)"><b>ยังไม่ได้ใส่เฉลย</b> — ตรวจได้ แต่จะยังไม่มีคะแนน <a href="#/exam/${ex.id}/key">ไปใส่เฉลย</a></div>`}
@@ -931,7 +934,8 @@ function camBanner(res, state) {
   const sm = resultSummary(res), sc = hasKey() ? `${sm.score}<small>/${sm.total}</small>` : '—';
   const icon = state === 'saved' ? '✓' : state === 'review' ? '!' : '•';
   b.className = 'cam-band ' + (state === 'saved' ? 'ok' : state === 'review' ? 'warn' : ''); b.dataset.sid = String(res.sid);
-  b.innerHTML = `<span class="ic">${icon}</span><span class="sc">${sc}</span><span class="who"><b>${esc(res.sid || 'ไม่มีเลขประจำตัว')}</b>${sm.name ? ' · ' + esc(sm.name) : ''}${clsOf(res.sid) ? ' · ' + esc(clsOf(res.sid)) : ''}<br><small>${state === 'saved' ? 'บันทึกแล้ว' : state === 'review' ? 'ต้องตรวจทาน' : 'อ่านแล้ว · กำลังบันทึก'} · ถูก ${sm.right} ข้อ${res.flags && res.flags.multi ? ' · ฝนซ้ำ ' + res.flags.multi : ''}</small></span>`;
+  const stl = studentLine(res.sid);
+  b.innerHTML = `<span class="ic">${icon}</span><span class="sc">${sc}</span><span class="who"><b>${esc(res.sid || 'ไม่มีเลขประจำตัว')}</b>${stl.text ? ' · ' + (stl.ok ? esc(stl.text) : `<span class="nf">${esc(stl.text)}</span>`) : ''}<br><small>${state === 'saved' ? 'บันทึกแล้ว' : state === 'review' ? 'ต้องตรวจทาน' : 'อ่านแล้ว · กำลังบันทึก'} · ถูก ${sm.right} ข้อ${res.flags && res.flags.multi ? ' · ฝนซ้ำ ' + res.flags.multi : ''}</small></span>`;
   b.hidden = false;
   clearTimeout(b._t); b._t = setTimeout(() => { b.hidden = true; }, 4000);
 }
@@ -1036,6 +1040,7 @@ function review(res, img) {
           <label class="f">เลขประจำตัว<input class="in" id="rsid" value="${esc(cur.sid)}" maxlength="20" inputmode="numeric"></label>
           ${nS > 1 ? `<label class="f">ชุดข้อสอบ<select class="in" id="rset">${Array.from({ length: nS }, (_, i) => `<option value="${i}" ${cur.set === i ? 'selected' : ''}>ชุด ${L[i]}</option>`).join('')}</select></label>` : '<span></span>'}
         </div>
+        <div id="rstu" class="stu-line"></div>
         <label class="f">ชื่อ-สกุล<input class="in" id="rname" value="${esc(cur.name)}" maxlength="80" placeholder="จับคู่จากรายชื่ออัตโนมัติ"></label>
         <div id="rwarn"></div>
         <div class="row" style="justify-content:space-between"><b>คำตอบ</b><span id="rsc" class="badge pri"></span></div>
@@ -1073,6 +1078,8 @@ function review(res, img) {
           return `<button class="chip ${cls} ${a === '*' ? 'multi' : ''}" data-c="${c}" aria-pressed="${on}" aria-label="ข้อ ${q + 1} ${l}">${l}</button>`;
         }).join('')}${a === '*' ? '<span class="badge warn">ซ้ำ</span>' : a === '-' ? (unsure.has(q) ? '<span class="badge warn">ไม่ชัด</span>' : '<span class="hint">ว่าง</span>') : ''}</div>`;
       }).join('');
+      const stl = studentLine(cur.sid), stEl = $('#rstu', m);
+      if (stEl) { stEl.className = 'stu-line ' + (stl.ok ? 'ok' : 'warn'); stEl.textContent = stl.text ? (stl.ok ? '👤 ' : '⚠️ ') + stl.text : ''; stEl.hidden = !stl.text; }
       const sc = score(ex, cur.answers, cur.set);
       $('#rsc', m).textContent = hasKey() ? `${sc.score} / ${sc.total} คะแนน (ถูก ${sc.right} ข้อ)` : 'ยังไม่มีเฉลย';
       const w = [];
@@ -1087,6 +1094,8 @@ function review(res, img) {
       redraw();
     };
     paint();
+    // เลขนี้ยังไม่อยู่ในรายชื่อ → ลองดึงจาก Google Sheet อีกครั้ง (ครูอาจเพิ่งเพิ่มนักเรียน)
+    if (ex.sheet && cur.sid && !String(cur.sid).includes('?') && !studentOf(cur.sid)) syncRosterFromSheet(true).then((ch) => { if (ch && document.body.contains(m)) { const n = nameOf(cur.sid); if (n && !$('#rname', m).value) $('#rname', m).value = cur.name = n; paint(); } });
     $('#rag', m).onclick = (e) => {
       const b = e.target.closest('.chip'); if (!b) return;
       const q = +b.closest('.key-row').dataset.q, c = b.dataset.c, arr = [...cur.answers.padEnd(ex.n, '-')];
@@ -1365,6 +1374,37 @@ function writtenDialog() {
 /* ───── Google Sheet ของชุดข้อสอบ ───── */
 const noOf = (sid) => { const r = S.exam.roster.find((x) => x.id === sid); return r ? r.no || '' : ''; };
 const clsOf = (sid) => { const r = S.exam.roster.find((x) => x.id === sid); return r ? r.cls || '' : ''; };
+const studentOf = (sid) => (sid ? S.exam.roster.find((x) => x.id === sid) : null) || null;
+// ข้อความข้อมูลนักเรียน เช่น "ด.ช.สมชาย · ม.5/1 เลขที่ 3" หรือเตือนเมื่อไม่พบในรายชื่อ
+function studentLine(sid) {
+  const st = studentOf(sid);
+  if (st) return { ok: true, text: [st.name, [st.cls, st.no ? 'เลขที่ ' + st.no : ''].filter(Boolean).join(' ')].filter(Boolean).join(' · ') };
+  if (!S.exam.roster.length) return { ok: true, text: '' };
+  return { ok: false, text: sid && !String(sid).includes('?') ? `ไม่พบเลข ${sid} ในรายชื่อ` : 'ยังอ่านเลขประจำตัวไม่ครบ' };
+}
+// ดึงรายชื่อจาก Google Sheet อัตโนมัติ (เบื้องหลัง ไม่เกินทุก 2 นาที)
+S.rosterSyncAt = {};
+async function syncRosterFromSheet(force) {
+  const ex = S.exam;
+  if (!ex || !ex.sheet) return false;
+  if (!force && Date.now() - (S.rosterSyncAt[ex.id] || 0) < 120000) return false;
+  S.rosterSyncAt[ex.id] = Date.now();
+  let r;
+  try { r = await call('sheetPullRoster', { examId: ex.id }); } catch (e) { if (e.auth) handle(e); return false; }
+  if (S.exam !== ex || !r.roster || !r.roster.length) return false;
+  const map = new Map(ex.roster.map((x) => [x.id, { ...x }]));
+  let added = 0, changed = 0;
+  for (const st of r.roster) {
+    const cur = map.get(st.id);
+    if (!cur) { map.set(st.id, { cls: st.cls || '', no: st.no || '', id: st.id, name: st.name || '' }); added++; }
+    else for (const k of ['cls', 'no', 'name']) if (st[k] && st[k] !== cur[k]) { cur[k] = st[k]; changed++; }
+  }
+  if (!added && !changed) return false;
+  ex.roster = [...map.values()].slice(0, 500);
+  await save(true); cacheExam();
+  toast(`อัปเดตรายชื่อจาก Google Sheet${added ? ` (เพิ่ม ${added} คน)` : ''}`, 'ok');
+  return true;
+}
 const roomsOf = (ex) => Array.from(new Set(ex.roster.map((x) => x.cls).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'th', { numeric: true }));
 function sheetHeader(ex) {
   const WR = ex.written && ex.written.on && ex.written.items.length;

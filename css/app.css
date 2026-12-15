@@ -201,8 +201,8 @@ textarea.in { min-height: 90px; resize: vertical; line-height: 1.5; }
 .last-card { padding: 16px; display: grid; gap: 10px; }
 
 /* modal */
-.modal-bg { position: fixed; inset: 0; background: rgba(15, 18, 30, .45); z-index: 50; display: grid; place-items: center; padding: 16px; animation: fade .15s; }
-.modal { background: #fff; border-radius: 18px; box-shadow: 0 30px 60px -20px rgba(0, 0, 0, .4); width: min(520px, 100%); max-height: calc(100vh - 32px); overflow: auto; padding: 22px; animation: pop .18s; }
+.modal-bg { position: fixed; inset: 0; background: rgba(15, 18, 30, .45); z-index: 50; display: flex; padding: 16px; animation: fade .15s; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; align-items: flex-start; }
+.modal { background: #fff; border-radius: 18px; box-shadow: 0 30px 60px -20px rgba(0, 0, 0, .4); width: min(520px, 100%); margin: auto; padding: 22px; animation: pop .18s; }
 .modal.wide { width: min(1120px, 100%); }
 .modal h2 { font-size: 19px; margin-bottom: 4px; }
 .modal-foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
@@ -347,3 +347,18 @@ img, canvas, svg { max-width: 100%; }
 .tap-hint { margin: 6px 0 0; font-size: 13px; }
 .key-row.warnrow { background: #fef9c3; }
 .key-row.warnrow:hover { background: #fef08a; }
+
+/* หน้าต่างบนมือถือ: เต็มจอ เลื่อนชั้นเดียว ปุ่มบันทึกติดล่างจอ */
+body.modal-open { overflow: hidden; }
+@media (max-width: 960px) {
+  .modal-bg { padding: 0; }
+  .modal, .modal.wide { width: 100%; max-width: 100%; min-height: 100%; height: auto; margin: 0; border-radius: 0; padding: 16px 16px 0; flex: none; }
+  .ans-grid { max-height: none; overflow: visible; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+  .modal .table-wrap { max-height: none !important; }
+  .modal-foot { position: sticky; bottom: 0; background: #fff; margin: 14px -16px 0; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); z-index: 2; }
+}
+/* ข้อมูลนักเรียนที่จับคู่จากรายชื่อ */
+.stu-line { border-radius: 10px; padding: 8px 12px; font-weight: 600; font-size: 14.5px; }
+.stu-line.ok { background: var(--ok-50); color: #12763a; }
+.stu-line.warn { background: var(--warn-50); color: #9a5b00; }
+.cam-band .nf { color: #fde68a; }
