@@ -68,6 +68,20 @@ function findRow(t, id) {
   return o;
 }
 function bust(owner) { if (owner) SC.remove('sum_' + owner); }
+// แถวที่คอลัมน์ col (1-based) = value: ใช้ TextFinder หาแถว แล้วอ่านเฉพาะช่วงที่ครอบแถวเหล่านั้น
+function rowsWhere(t, col, value) {
+  if (CACHE[t]) return CACHE[t].filter((x) => x[TABS[t][col - 1]] === value);
+  const sh = sheet(t), last = sh.getLastRow();
+  if (last < 2 || !value) return [];
+  const found = sh.getRange(2, col, last - 1, 1).createTextFinder(String(value)).matchEntireCell(true).findAll();
+  if (!found.length) return [];
+  const rs = found.map((r) => r.getRow()), lo = Math.min.apply(null, rs), hi = Math.max.apply(null, rs);
+  const v = sh.getRange(lo, 1, hi - lo + 1, TABS[t].length).getDisplayValues(), key = TABS[t][col - 1];
+  return v.map((r, i) => { const o = { _row: lo + i }; TABS[t].forEach((k, j) => (o[k] = r[j])); return o; }).filter((o) => o[key] === value);
+}
+const resultsOf = (examId) => rowsWhere('results', 2, examId);   // คอลัมน์ B = examId
+const resultsOwnedBy = (owner) => rowsWhere('results', 3, owner); // คอลัมน์ C = owner
+const examsOwnedBy = (owner) => rowsWhere('exams', 2, owner);     // คอลัมน์ B = owner
 function put(t, o, row) {
   const sh = sheet(t), vals = [TABS[t].map((k) => (o[k] == null ? '' : String(o[k])))];
   const r = row || sh.getLastRow() + 1;
@@ -148,8 +162,8 @@ function examSummaries(ownerId) {
 }
 function examSummariesRaw(ownerId) {
   const cnt = {};
-  rows('results').forEach((r) => { if (r.owner === ownerId) cnt[r.examId] = (cnt[r.examId] || 0) + 1; });
-  return rows('exams').filter((e) => e.owner === ownerId).map((e) => {
+  resultsOwnedBy(ownerId).forEach((r) => { cnt[r.examId] = (cnt[r.examId] || 0) + 1; });
+  return examsOwnedBy(ownerId).map((e) => {
     let d = {}; try { d = JSON.parse(e.data); } catch (x) {}
     const fl = (d.header || {}).fields || [], f = fl.find((x) => x.l === 'วิชา') || {}, lv = fl.find((x) => x.l === 'ชั้น') || {};
     const rooms = Array.from(new Set((d.roster || []).map((r) => r.cls).filter(Boolean)));
@@ -158,11 +172,16 @@ function examSummariesRaw(ownerId) {
 }
 
 /* ───── คำสั่ง ───── */
-const WRITES = ['google', 'register', 'adminSetStatus', 'sheetLink', 'sheetUnlink', 'sheetSync', 'password', 'saveExam', 'deleteExam', 'saveResults', 'deleteResults', 'adminResetPassword', 'adminDeleteUser', 'adminSetReg'];
+const WRITES = ['google', 'register', 'adminSetStatus', 'sheetLink', 'sheetUnlink', 'password', 'saveExam', 'deleteExam', 'saveResults', 'deleteResults', 'adminResetPassword', 'adminDeleteUser', 'adminSetReg'];
+let AFTER = []; // งานที่ทำหลังปล่อยล็อก
 function route(p) {
   const lock = LockService.getScriptLock(), w = WRITES.indexOf(p.a) >= 0;
-  if (w) lock.waitLock(20000);
-  try { return run(p); } finally { if (w) lock.releaseLock(); }
+  AFTER = [];
+  if (w) { if (!lock.tryLock(25000)) fail('ระบบมีผู้ใช้งานพร้อมกันมาก — ลองบันทึกอีกครั้ง'); }
+  let out;
+  try { out = run(p); } finally { if (w) lock.releaseLock(); }
+  AFTER.forEach((f) => { try { f(out); } catch (x) { out.sheetError = 'บันทึกลง Google Sheet ไม่สำเร็จ: ' + (x.message || x); } });
+  return out;
 }
 
 function run(p) {
@@ -226,7 +245,7 @@ function run(p) {
     case 'openExam': {
       const u = auth(p), e = examFor(u, p.id), d = JSON.parse(e.data);
       d.id = e.id; d.updated = e.updated;
-      const out = { ok: true, exam: d, results: rows('results').filter((r) => r.examId === e.id).map(clean) };
+      const out = { ok: true, exam: d, results: resultsOf(e.id).map(clean) };
       if (e.owner !== u.id) { const o = rows('users').find((x) => x.id === e.owner) || {}; out.owner = { name: o.name || '', username: o.username || '' }; }
       return out;
     }
@@ -251,17 +270,17 @@ function run(p) {
     }
     case 'deleteExam': {
       const e = examFor(auth(p), p.id);
-      del('results', rows('results').filter((r) => r.examId === e.id).map((r) => r._row));
+      del('results', resultsOf(e.id).map((r) => r._row));
       del('exams', [e._row]); bust(e.owner);
       return { ok: true };
     }
     case 'listResults': {
       const e = examFor(auth(p), p.examId);
-      return { ok: true, results: rows('results').filter((r) => r.examId === e.id).map(clean) };
+      return { ok: true, results: resultsOf(e.id).map(clean) };
     }
     case 'saveResults': {
       const e = examFor(auth(p), p.examId);
-      const all = rows('results').filter((r) => r.examId === e.id), t = now(), saved = [];
+      const all = resultsOf(e.id), t = now(), saved = [];
       (p.rows || []).slice(0, 300).forEach((r) => {
         const sid = String(r.sid || '').slice(0, 20);
         let x = (r.id && all.find((y) => y.id === r.id)) || (sid && sid.indexOf('?') < 0 && all.find((y) => y.sid === sid));
@@ -273,13 +292,12 @@ function run(p) {
         else { o.id = uid(); o.created = t; o._row = put('results', o); all.push(o); }
         saved.push(clean(o));
       });
-      let sheetError = '';
-      if (p.sheetRows && p.sheetRows.length) { try { writeSheetRows(e, p.sheetHeader, p.sheetRows); } catch (x) { sheetError = 'บันทึกลง Google Sheet ไม่สำเร็จ: ' + (x.message || x); } }
-      return { ok: true, results: saved, sheetError };
+      if (p.sheetRows && p.sheetRows.length) AFTER.push(() => writeSheetRows(e, p.sheetHeader, p.sheetRows));
+      return { ok: true, results: saved, sheetError: '' };
     }
     case 'deleteResults': {
       const e = examFor(auth(p), p.examId), ids = p.ids || [];
-      del('results', rows('results').filter((r) => r.examId === e.id && ids.indexOf(r.id) >= 0).map((r) => r._row)); bust(e.owner);
+      del('results', resultsOf(e.id).filter((r) => ids.indexOf(r.id) >= 0).map((r) => r._row)); bust(e.owner);
       return { ok: true };
     }
 
@@ -307,8 +325,8 @@ function run(p) {
       const u = rows('users').find((x) => x.id === p.userId);
       if (!u) fail('ไม่พบผู้ใช้');
       if (u.id === me.id) fail('ลบบัญชีของตัวเองไม่ได้');
-      del('results', rows('results').filter((r) => r.owner === u.id).map((r) => r._row));
-      del('exams', rows('exams').filter((e) => e.owner === u.id).map((e) => e._row));
+      del('results', resultsOwnedBy(u.id).map((r) => r._row));
+      del('exams', examsOwnedBy(u.id).map((e) => e._row));
       del('users', [u._row]); bust(u.id);
       return { ok: true };
     }
