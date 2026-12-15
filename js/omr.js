@@ -1,5 +1,5 @@
 // ตรวจไว — อ่านกระดาษคำตอบจากภาพถ่าย/สแกน (ทำงานในเบราว์เซอร์ทั้งหมด ไม่ส่งภาพออกไปไหน)
-import { MARK, geometry } from './layout.js?v=12';
+import { MARK, geometry } from './layout.js?v=14';
 
 /* ───── ภาพ → ค่าความเทา ───── */
 export function grayOf(src, maxDim) {
@@ -188,9 +188,16 @@ export function analyze(src, ex) {
   const sid = sidRaw.map((c) => (c === '-' || c === '*' ? '?' : c)).join('');
   let set = 0, setFlag = '';
   if (ds.length) { const r = decide(ds, th); if (r === '-' || r === '*') setFlag = r; else set = +r; }
+  // ข้อที่อ่านไม่ชัด: ฝนหลายตัวเลือก หรือฝนจาง (มีรอยแต่ไม่ถึงเกณฑ์)
+  const unsure = [];
+  dq.forEach((d, q) => {
+    const a = answers[q];
+    if (a === '*') unsure.push(q);
+    else if (a === '-') { const mx = Math.max(...d), mn = Math.min(...d); if (mx >= th * 0.55 && mx - mn >= 0.08) unsure.push(q); }
+  });
   return {
-    ok: true, answers, sid, set, setFlag,
-    flags: { blank: [...answers].filter((c) => c === '-').length, multi: [...answers].filter((c) => c === '*').length, sid: sid.includes('?') },
+    ok: true, answers, sid, set, setFlag, unsure, th,
+    flags: { blank: [...answers].filter((c) => c === '-').length, multi: [...answers].filter((c) => c === '*').length, sid: sid.includes('?'), unsure: unsure.length },
     H, w: full.w, h: full.h, dq,
   };
 }
@@ -198,21 +205,36 @@ export function analyze(src, ex) {
 // วาดผลทับภาพ (ใช้แสดงให้ครูตรวจทาน)
 export function drawOverlay(canvas, src, res, ex, key) {
   const sw = src.videoWidth || src.naturalWidth || src.width, sh = src.videoHeight || src.naturalHeight || src.height;
-  const k = Math.min(1, 1400 / Math.max(sw, sh));
-  canvas.width = Math.round(sw * k); canvas.height = Math.round(sh * k);
   const ctx = canvas.getContext('2d');
-  ctx.drawImage(src, 0, 0, canvas.width, canvas.height);
-  if (!res || !res.ok) return;
-  drawMarks(ctx, res.H.map((v, i) => (i < 6 ? v * (canvas.width / res.w) : v)), res, ex, key);
+  if (!res || !res.ok) {
+    const k = Math.min(1, 1400 / Math.max(sw, sh));
+    canvas.width = Math.round(sw * k); canvas.height = Math.round(sh * k);
+    ctx.drawImage(src, 0, 0, canvas.width, canvas.height); canvas._H = null; return;
+  }
+  // ตัดเฉพาะแผ่นกระดาษ (ให้ภาพใหญ่ แตะง่ายบนมือถือ)
+  const pts = [[0, 0], [210, 0], [210, 297], [0, 297]].map(([x, y]) => apply(res.H, x, y));
+  const m = 0.02 * res.w;
+  const bx = Math.max(0, Math.min(...pts.map((q) => q[0])) - m), by = Math.max(0, Math.min(...pts.map((q) => q[1])) - m);
+  const bx2 = Math.min(res.w, Math.max(...pts.map((q) => q[0])) + m), by2 = Math.min(res.h, Math.max(...pts.map((q) => q[1])) + m);
+  const bw = bx2 - bx, bh = by2 - by, k = Math.min(1.6, 1400 / Math.max(bw, bh)), f = sw / res.w;
+  canvas.width = Math.round(bw * k); canvas.height = Math.round(bh * k);
+  ctx.drawImage(src, bx * f, by * f, bw * f, bh * f, 0, 0, canvas.width, canvas.height);
+  const h = res.H;
+  const H = [(h[0] - bx * h[6]) * k, (h[1] - bx * h[7]) * k, (h[2] - bx) * k, (h[3] - by * h[6]) * k, (h[4] - by * h[7]) * k, (h[5] - by) * k, h[6], h[7]];
+  canvas._H = H;
+  drawMarks(ctx, H, res, ex, key);
 }
 
-// วาดผลบนภาพ: วงคำตอบ + ✓/✗ ท้ายข้อ (H = มม. → พิกเซลของ ctx)
+export const MARK_COLORS = { ok: '#16a34a', bad: '#dc2626', key: '#2563eb', warn: '#eab308' };
+// วาดผลบนภาพ (H = มม. → พิกเซลของ ctx)
+// เขียว = ตอบถูก · แดง = ตอบผิด · ฟ้า = เฉลย · เหลือง = ไม่ได้ตอบ / ฝนซ้ำ / ฝนจาง อ่านไม่ชัด
 export function drawMarks(ctx, H, res, ex, key) {
+  const { ok: GREEN, bad: RED, key: BLUE, warn: YELLOW } = MARK_COLORS;
   const geo = geometry(ex), px = Math.hypot(H[0], H[3]), r = (geo.rq + 0.6) * px;
-  const GREEN = '#16a34a', RED = '#dc2626';
-  const ring = (c, color, dash, rr = r) => {
+  const unsure = new Set(res.unsure || []), th = res.th || ex.threshold || 0.3;
+  const ring = (c, color, { dash = false, rr = r, w = 0.28 } = {}) => {
     const [u, v] = apply(H, c.x, c.y);
-    ctx.beginPath(); ctx.setLineDash(dash ? [4, 3] : []); ctx.strokeStyle = color; ctx.lineWidth = Math.max(2, rr * 0.28);
+    ctx.beginPath(); ctx.setLineDash(dash ? [4, 3] : []); ctx.strokeStyle = color; ctx.lineWidth = Math.max(2, rr * w);
     ctx.arc(u, v, rr, 0, Math.PI * 2); ctx.stroke();
   };
   const path = (pts, color) => {
@@ -222,17 +244,28 @@ export function drawMarks(ctx, H, res, ex, key) {
   };
   const tick = (x, y) => path([[x - 1.1, y], [x - 0.35, y + 0.95], [x + 1.25, y - 1.15]], GREEN);
   const cross = (x, y) => { path([[x - 0.95, y - 0.95], [x + 0.95, y + 0.95]], RED); path([[x + 0.95, y - 0.95], [x - 0.95, y + 0.95]], RED); };
+  const qmark = (x, y) => { const [u, v] = apply(H, x, y); ctx.fillStyle = YELLOW; ctx.beginPath(); ctx.arc(u, v, 1.25 * px, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = '#111'; ctx.font = `700 ${Math.max(9, 1.9 * px)}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('?', u, v + 0.1 * px); };
   geo.q.forEach((row, q) => {
     const a = res.answers[q] || '-', kk = key ? key[q] || '' : '';
-    const ok = kk === '*' || (!!kk && a !== '-' && a !== '*' && kk.includes(a));
-    if (a === '*') row.forEach((c) => ring(c, '#f59e0b', true));
-    else if (a !== '-') ring(row[+a], !kk ? '#6366f1' : ok ? GREEN : RED);
-    if (kk && !ok && kk !== '*') for (const ch of kk) ring(row[+ch], GREEN, true, r * 0.75);
-    // ✓/✗ วางในช่องว่างระหว่างคอลัมน์ (ไม่ทับกรอบ)
-    if (kk) { const col = geo.cols[Math.floor(q / geo.rows)] || geo.cols[0], sx = col.x + col.w - 0.4, y = row[0].y; ok ? tick(sx, y) : cross(sx, y); }
+    const answered = a !== '-' && a !== '*';
+    const ok = kk === '*' || (!!kk && answered && kk.includes(a));
+    if (answered) ring(row[+a], !kk ? '#6366f1' : ok ? GREEN : RED);
+    else {
+      // ไม่ได้ตอบ/อ่านไม่ชัด → เหลือง (วงที่มีรอยดินสอเน้นหนา)
+      const d = res.dq && res.dq[q];
+      row.forEach((c, i) => { const marked = d && d[i] >= th * 0.55; ring(c, YELLOW, { w: marked ? 0.34 : 0.16, rr: marked ? r : r * 0.92 }); });
+    }
+    if (kk && kk !== '*' && !ok) for (const ch of kk) if (row[+ch]) ring(row[+ch], BLUE, { rr: r * 0.78, w: 0.3 });
+    const col = geo.cols[Math.floor(q / geo.rows)] || geo.cols[0], sx = col.x + col.w - 0.4, y = row[0].y;
+    if (!answered) qmark(sx, y);
+    else if (kk) ok ? tick(sx, y) : cross(sx, y);
   });
   const ri = (geo.rid + 0.5) * px;
-  geo.id.forEach((col, d) => { const c = res.sid[d]; if (c && c !== '?') ring(col[+c], '#0ea5e9', false, ri); });
-  if (geo.set.length && !res.setFlag) ring(geo.set[res.set], '#0ea5e9', false, ri);
+  geo.id.forEach((col, d) => {
+    const c = (res.sid || '')[d];
+    if (c && /\d/.test(c)) ring(col[+c], GREEN, { rr: ri });
+    else col.forEach((b) => ring(b, YELLOW, { rr: ri * 0.92, w: 0.2 }));
+  });
+  if (geo.set.length) { if (res.setFlag) geo.set.forEach((b) => ring(b, YELLOW, { rr: ri * 0.92, w: 0.2 })); else ring(geo.set[res.set], GREEN, { rr: ri }); }
   ctx.setLineDash([]);
 }

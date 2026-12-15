@@ -341,3 +341,9 @@ img, canvas, svg { max-width: 100%; }
   .cam { max-height: 62vh; }
   .wrap { padding-top: 16px; }
 }
+
+/* ตรวจทาน: แตะวงบนภาพ + แถวที่ต้องดู */
+#rvc { cursor: pointer; touch-action: manipulation; }
+.tap-hint { margin: 6px 0 0; font-size: 13px; }
+.key-row.warnrow { background: #fef9c3; }
+.key-row.warnrow:hover { background: #fef08a; }

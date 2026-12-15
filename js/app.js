@@ -1,7 +1,7 @@
 // ตรวจไว — แอปหลัก
-import { call, isDemo, token } from './api.js?v=12';
-import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=12';
-import { analyze, drawOverlay, drawMarks, grayOf, locate } from './omr.js?v=12';
+import { call, isDemo, token } from './api.js?v=14';
+import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=14';
+import { analyze, drawOverlay, drawMarks, grayOf, locate, apply, MARK_COLORS } from './omr.js?v=14';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -895,6 +895,15 @@ function scanCamera() {
   $('#snd').onchange = (e) => (S.sound = e.target.checked);
   $('#cst').onclick = startCamera;
 }
+// วางชั้นวาดให้ตรงกับพื้นที่ที่ภาพวิดีโอแสดงจริง (วิดีโอแสดงแบบรักษาสัดส่วน มีขอบดำ)
+function fitOverlay(v, ov) {
+  const box = v.parentElement, cw = box.clientWidth, ch = box.clientHeight, vr = v.videoWidth / v.videoHeight;
+  if (!cw || !ch || !vr) return;
+  let w = cw, h = cw / vr;
+  if (h > ch) { h = ch; w = ch * vr; }
+  ov.style.inset = 'auto';
+  Object.assign(ov.style, { left: (cw - w) / 2 + 'px', top: (ch - h) / 2 + 'px', width: w + 'px', height: h + 'px' });
+}
 /* ───── เสียงแจ้งผลสแกน ───── */
 let audioCtx = null;
 function unlockAudio() { try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); } catch {} }
@@ -943,6 +952,7 @@ async function startCamera() {
     if (document.hidden || !v.videoWidth || Date.now() < me.pause) { me.t = setTimeout(tick, 300); return; }
     const G = grayOf(v, 720), loc = locate(G), st = $('#cs'), tx = $('#cst2'), ov = $('#ov');
     if (!st) return stopCamera();
+    fitOverlay(v, ov);
     ov.width = G.w; ov.height = G.h; const ctx = ov.getContext('2d'); ctx.clearRect(0, 0, G.w, G.h);
     if (loc) {
       ctx.strokeStyle = '#22c55e'; ctx.lineWidth = 3; ctx.beginPath(); loc.corners.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke();
@@ -970,7 +980,7 @@ function snapshot(src) {
 }
 async function onCamResult(res, v) {
   const shot = snapshot(v);
-  const needReview = res.flags.sid || res.setFlag || (S.exam.idDigits && !res.sid);
+  const needReview = res.flags.sid || res.setFlag || (S.exam.idDigits && !res.sid) || (res.unsure && res.unsure.length > 0);
   beep(needReview || res.flags.multi ? 'warn' : 'ok');
   camBanner(res, needReview ? 'review' : 'read');
   if (S.autoSave !== false && !needReview) {
@@ -1013,12 +1023,14 @@ function showLast(res, shot, saved) {
 // หน้าตรวจทานผลการอ่าน → คืนผลที่บันทึกแล้ว หรือ null
 function review(res, img) {
   const ex = S.exam, L = labelsOf(ex), nS = setCount(ex);
-  const cur = { ...res, answers: res.answers, sid: res.sid, set: res.set, name: res.name ?? nameOf(res.sid) };
+  const cur = { ...res, answers: res.answers, sid: res.sid, set: res.set, setFlag: res.setFlag || '', name: res.name ?? nameOf(res.sid) };
+  const unsure = new Set(res.unsure || []);
   const existing = S.results.find((r) => r.sid === cur.sid && r.id !== cur.id && cur.sid && !cur.sid.includes('?'));
   return modal(`<div class="row" style="justify-content:space-between;margin-bottom:12px"><h2>ตรวจทานผลการอ่าน</h2><button class="btn ghost icon" data-close="" aria-label="ปิด">${I.x}</button></div>
     <div class="review">
       <div>${img ? '<canvas id="rvc"></canvas>' : '<div class="card pad hint">ไม่มีภาพ (แก้ไขจากข้อมูลที่บันทึกไว้)</div>'}
-        <div class="legend"><span><i style="border-color:#16a34a"></i>ถูก</span><span><i style="border-color:#dc2626"></i>ผิด</span><span><i style="border-color:#16a34a;border-style:dashed"></i>เฉลย</span><span><i style="border-color:#f59e0b"></i>ฝนหลายข้อ</span><span><i style="border-color:#0ea5e9"></i>เลขประจำตัว/ชุด</span></div></div>
+        <div class="legend"><span><i style="border-color:${MARK_COLORS.ok}"></i>ถูก</span><span><i style="border-color:${MARK_COLORS.bad}"></i>ผิด</span><span><i style="border-color:${MARK_COLORS.key}"></i>เฉลย</span><span><i style="border-color:${MARK_COLORS.warn}"></i>ไม่ได้ตอบ / อ่านไม่ชัด</span></div>
+        ${img ? '<p class="hint tap-hint">แตะวงบนภาพเพื่อเลือกคำตอบ เติมเลขประจำตัว หรือเลือกชุดได้ทันที</p>' : ''}</div>
       <div class="stack" style="gap:12px">
         <div class="grid2">
           <label class="f">เลขประจำตัว<input class="in" id="rsid" value="${esc(cur.sid)}" maxlength="20" inputmode="numeric"></label>
@@ -1032,21 +1044,42 @@ function review(res, img) {
     <div class="modal-foot"><button class="btn" data-close="">ยกเลิก</button><button class="btn primary" id="rok">บันทึกผล</button></div>`,
   { wide: true, onOpen: (m, close) => {
     const canvas = $('#rvc', m);
-    const redraw = () => { if (canvas) drawOverlay(canvas, img, { ...res, answers: cur.answers, sid: cur.sid, set: cur.set, setFlag: '' }, ex, hasKey() ? keyOf(cur.set) : null); };
+    const redraw = () => { if (canvas) drawOverlay(canvas, img, { ...res, answers: cur.answers, sid: cur.sid, set: cur.set, setFlag: cur.setFlag, unsure: [...unsure] }, ex, hasKey() ? keyOf(cur.set) : null); };
+    // แตะวงบนภาพ → แก้คำตอบ / เลขประจำตัว / ชุด
+    if (canvas) canvas.onclick = (e) => {
+      const rc = canvas.getBoundingClientRect(), px = (e.clientX - rc.left) * (canvas.width / rc.width), py = (e.clientY - rc.top) * (canvas.height / rc.height);
+      const H = canvas._H, geo = geometry(ex); if (!H) return;
+      let best = null;
+      const near = (c, hit) => { const [u, v] = apply(H, c.x, c.y), d = Math.hypot(u - px, v - py); if (!best || d < best.d) best = { d, ...hit }; };
+      geo.q.forEach((row, q) => row.forEach((c, i) => near(c, { t: 'q', q, i })));
+      geo.id.forEach((col, dg) => col.forEach((c, i) => near(c, { t: 'id', dg, i })));
+      geo.set.forEach((c, i) => near(c, { t: 'set', i }));
+      if (!best || best.d > geo.rq * Math.hypot(H[0], H[3]) * 1.7) return;
+      if (best.t === 'q') {
+        const arr = [...cur.answers.padEnd(ex.n, '-')], c = String(best.i);
+        arr[best.q] = arr[best.q] === c ? '-' : c; cur.answers = arr.join(''); unsure.delete(best.q);
+      } else if (best.t === 'id') {
+        const arr = [...String(cur.sid || '').padEnd(ex.idDigits, '?')].slice(0, ex.idDigits); arr[best.dg] = String(best.i);
+        cur.sid = arr.join(''); $('#rsid', m).value = cur.sid; const n = nameOf(cur.sid); if (n) $('#rname', m).value = cur.name = n;
+      } else { cur.set = best.i; cur.setFlag = ''; if ($('#rset', m)) $('#rset', m).value = String(best.i); }
+      paint();
+    };
     const paint = () => {
       const k = keyOf(cur.set);
       $('#rag', m).innerHTML = Array.from({ length: ex.n }, (_, q) => {
         const a = cur.answers[q] || '-', kk = k[q] || '';
-        return `<div class="key-row" data-q="${q}"><span class="q">${q + 1}</span>${L.slice(0, ex.choices).map((l, c) => {
+        return `<div class="key-row ${a === '-' || a === '*' ? 'warnrow' : ''}" data-q="${q}"><span class="q">${q + 1}</span>${L.slice(0, ex.choices).map((l, c) => {
           const on = a === String(c), cls = !on || !kk ? '' : kk === '*' || kk.includes(String(c)) ? 'ok' : 'bad';
           return `<button class="chip ${cls} ${a === '*' ? 'multi' : ''}" data-c="${c}" aria-pressed="${on}" aria-label="ข้อ ${q + 1} ${l}">${l}</button>`;
-        }).join('')}${a === '*' ? '<span class="badge warn">ซ้ำ</span>' : a === '-' ? '<span class="hint">ว่าง</span>' : ''}</div>`;
+        }).join('')}${a === '*' ? '<span class="badge warn">ซ้ำ</span>' : a === '-' ? (unsure.has(q) ? '<span class="badge warn">ไม่ชัด</span>' : '<span class="hint">ว่าง</span>') : ''}</div>`;
       }).join('');
       const sc = score(ex, cur.answers, cur.set);
       $('#rsc', m).textContent = hasKey() ? `${sc.score} / ${sc.total} คะแนน (ถูก ${sc.right} ข้อ)` : 'ยังไม่มีเฉลย';
       const w = [];
-      if (ex.idDigits && (!cur.sid || cur.sid.includes('?') || cur.sid.length !== ex.idDigits)) w.push('เลขประจำตัวอ่านได้ไม่ครบ — แก้ในช่องด้านบน');
-      if (res.setFlag) w.push('อ่านชุดข้อสอบไม่ได้ — เลือกชุดให้ถูกต้อง');
+      if (ex.idDigits && (!cur.sid || cur.sid.includes('?') || cur.sid.length !== ex.idDigits)) w.push('เลขประจำตัวอ่านได้ไม่ครบ (วงสีเหลือง) — แตะเลขบนภาพ หรือพิมพ์ในช่องด้านบน');
+      if (cur.setFlag) w.push('อ่านชุดข้อสอบไม่ได้ — แตะวงชุดบนภาพ หรือเลือกในช่องด้านบน');
+      const unclear = [...unsure].filter((q) => (cur.answers[q] || '-') === '-').map((q) => q + 1);
+      if (unclear.length) w.push(`ฝนจาง/อ่านไม่ชัด ข้อ ${unclear.slice(0, 12).join(', ')}${unclear.length > 12 ? '…' : ''} — แตะวงบนภาพเพื่อเลือกคำตอบ`);
       const multi = [...cur.answers].filter((c) => c === '*').length; if (multi) w.push(`ฝนหลายตัวเลือก ${multi} ข้อ (นับเป็นผิด) — แตะเลือกคำตอบที่ถูกได้`);
       const dupe = S.results.find((r) => r.sid === cur.sid && r.id !== cur.id && cur.sid && !cur.sid.includes('?'));
       if (dupe) w.push(`เลขนี้ตรวจไปแล้ว (${dupe.score} คะแนน) — บันทึกแล้วจะแทนที่ผลเดิม`);
@@ -1057,11 +1090,11 @@ function review(res, img) {
     $('#rag', m).onclick = (e) => {
       const b = e.target.closest('.chip'); if (!b) return;
       const q = +b.closest('.key-row').dataset.q, c = b.dataset.c, arr = [...cur.answers.padEnd(ex.n, '-')];
-      arr[q] = arr[q] === c ? '-' : c; cur.answers = arr.join(''); paint();
+      arr[q] = arr[q] === c ? '-' : c; cur.answers = arr.join(''); unsure.delete(q); paint();
     };
     $('#rsid', m).oninput = (e) => { cur.sid = e.target.value.trim(); const n = nameOf(cur.sid); if (n) $('#rname', m).value = cur.name = n; paint(); };
     $('#rname', m).oninput = (e) => (cur.name = e.target.value);
-    if ($('#rset', m)) $('#rset', m).onchange = (e) => { cur.set = +e.target.value; paint(); };
+    if ($('#rset', m)) $('#rset', m).onchange = (e) => { cur.set = +e.target.value; cur.setFlag = ''; paint(); };
     $('#rok', m).onclick = async () => {
       try {
         if (!existing && !cur.id) { const d = S.results.find((r) => r.sid === cur.sid && cur.sid); if (d) cur.id = d.id; }
@@ -1123,7 +1156,7 @@ async function addFiles(files) {
     if (q.res) continue;
     await new Promise((r) => setTimeout(r, 20));
     try { q.res = analyze(q.img, S.exam); } catch (e) { q.res = { ok: false, error: e.message }; }
-    if (q.res.ok) q.needReview = q.res.flags.sid || !!q.res.setFlag;
+    if (q.res.ok) q.needReview = q.res.flags.sid || !!q.res.setFlag || (q.res.unsure && q.res.unsure.length > 0);
     drawQueue();
   }
 }
