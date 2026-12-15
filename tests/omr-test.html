@@ -1,0 +1,68 @@
+<!doctype html><meta charset="utf-8"><title>OMR test</title>
+<body style="font-family:sans-serif"><pre id="out">running…</pre><div id="imgs"></div>
+<script type="module">
+import { newExam, renderSheet, geometry } from '../js/layout.js';
+import { analyze, drawOverlay } from '../js/omr.js';
+const out = document.getElementById('out');
+const log = (s) => (out.textContent += '\n' + s);
+
+async function sheetCanvas(ex, dpi = 150) {
+  const svg = renderSheet(ex);
+  const img = new Image();
+  img.src = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  await img.decode();
+  const k = dpi / 25.4, c = document.createElement('canvas');
+  c.width = Math.round(210 * k); c.height = Math.round(297 * k);
+  const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, c.width, c.height);
+  return { c, k };
+}
+function rnd(seed) { let s = seed; return () => ((s = (s * 16807) % 2147483647) / 2147483647); }
+
+async function trial({ seed, rot = 0, scale = 0.8, skew = 0, dpi = 150, noise = 18, light = true, n = 60, choices = 5, digits = 5, sets = 3, pencil = 0.75, mod }) {
+  const R = rnd(seed);
+  const ex = newExam({ n, choices }); ex.idDigits = digits; ex.sets = sets; if (mod) mod(ex);
+  const truth = Array.from({ length: n }, () => { const r = R(); return r < 0.06 ? '-' : r < 0.1 ? '*' : String(Math.floor(R() * choices)); }).join('');
+  const sid = Array.from({ length: digits }, () => Math.floor(R() * 10)).join('');
+  const set = Math.floor(R() * Math.max(1, sets));
+  const { c, k } = await sheetCanvas(ex, dpi);
+  const ctx = c.getContext('2d'), g = geometry(ex);
+  const mark = (p, r) => { ctx.beginPath(); ctx.fillStyle = `rgba(40,40,45,${pencil + R() * 0.15})`; ctx.ellipse((p.x + (R() - .5) * .5) * k, (p.y + (R() - .5) * .5) * k, r * k * (0.8 + R() * .15), r * k * (0.75 + R() * .15), R(), 0, 7); ctx.fill(); };
+  [...truth].forEach((a, q) => { if (a === '*') { mark(g.q[q][0], g.rq); mark(g.q[q][choices - 1], g.rq); } else if (a !== '-') mark(g.q[q][+a], g.rq); });
+  [...sid].forEach((d, i) => mark(g.id[i][+d], g.rid));
+  if (sets) mark(g.set[set], g.rid);
+  // ถ่ายภาพจำลอง
+  const W = Math.round(c.width * 1.7), H = Math.round(c.height * 1.45);
+  const ph = document.createElement('canvas'); ph.width = W; ph.height = H;
+  const p = ph.getContext('2d'); p.fillStyle = '#3a3530'; p.fillRect(0, 0, W, H);
+  p.save(); p.translate(W / 2, H / 2); p.rotate(rot * Math.PI / 180); p.transform(1, 0, skew, 1, 0, 0); p.scale(scale * 1.15, scale * 1.15);
+  p.filter = 'blur(0.8px)'; p.drawImage(c, -c.width / 2, -c.height / 2); p.restore(); p.filter = 'none';
+  if (light) { const gr = p.createLinearGradient(0, 0, W, H); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(1, 'rgba(0,0,20,0.35)'); p.fillStyle = gr; p.fillRect(0, 0, W, H); }
+  const id = p.getImageData(0, 0, W, H);
+  for (let i = 0; i < id.data.length; i += 4) { const v = (R() - .5) * noise; id.data[i] += v; id.data[i + 1] += v; id.data[i + 2] += v; }
+  p.putImageData(id, 0, 0);
+  const t0 = performance.now();
+  const res = analyze(ph, ex);
+  const ms = Math.round(performance.now() - t0);
+  if (!res.ok) { log(`seed ${seed} rot ${rot}: FAIL ${res.error} (${ms}ms)`); show(ph, null, ex); return false; }
+  let err = 0; const bad = [];
+  for (let q = 0; q < n; q++) if (res.answers[q] !== truth[q]) { err++; bad.push(`${q + 1}:${truth[q]}→${res.answers[q]}`); }
+  const okId = res.sid === sid, okSet = !sets || res.set === set;
+  log(`seed ${seed} rot ${rot} skew ${skew} dpi ${dpi} pencil ${pencil}: errors ${err}/${n} ${bad.join(' ')} | sid ${okId ? 'ok' : res.sid + '≠' + sid} | set ${okSet ? 'ok' : res.set + '≠' + set} | ${ms}ms`);
+  if (err || !okId || !okSet) show(ph, res, ex);
+  return !err && okId && okSet;
+}
+function show(src, res, ex) { const cv = document.createElement('canvas'); cv.style.width = '420px'; drawOverlay(cv, src, res, ex, null); document.getElementById('imgs').append(cv); }
+
+let pass = 0, tot = 0;
+const cases = [
+  { seed: 1 }, { seed: 2, rot: 8 }, { seed: 3, rot: -12, skew: 0.06 }, { seed: 4, rot: 180 }, { seed: 5, rot: 90, scale: 0.7 },
+  { seed: 6, rot: -90 }, { seed: 7, dpi: 100, scale: 0.65 }, { seed: 8, pencil: 0.45 }, { seed: 9, n: 100, choices: 4, sets: 0, digits: 10 },
+  { seed: 10, n: 12, choices: 4, sets: 0, digits: 0, rot: 25 }, { seed: 11, rot: 3, noise: 40 }, { seed: 12, rot: 170, skew: -0.05 }, { seed: 13, rot: 40, scale: 0.6 },
+  { seed: 21, n: 40, rot: 6, mod: (e) => { e.written.on = true; e.written.place = 'bottom'; e.written.items = [{ l: '1', q: 'อธิบายสาเหตุ', max: 5, lines: 4 }, { l: '2', max: 5, lines: 3 }]; } },
+  { seed: 22, n: 120, choices: 4, sets: 0, digits: 0, rot: -8, mod: (e) => { Object.assign(e.header.show, { school: false, fields: false, studentLine: true, panel: false, logo: false }); e.header.title = 'ข้อสอบ'; } },
+  { seed: 23, n: 60, rot: 175, mod: (e) => { e.header.fmt.align = 'left'; e.header.fmt.perRow = 2; e.mcTitle = 'ตอนที่ 1 ปรนัย'; e.header.show.instructions = false; } }, { seed: 15, rot: 15, skew: 0.1, scale: 0.75 }, { seed: 16, rot: -30, noise: 50, pencil: 0.5 }, { seed: 17, rot: 45, scale: 0.55, dpi: 120 }, { seed: 14, n: 40, choices: 4, sets: 2, rot: -5, pencil: 0.4, noise: 30, mod: (e) => { e.threshold = 0.24; } },
+];
+for (const c of cases) { tot++; if (await trial(c)) pass++; }
+log(`\nPASS ${pass}/${tot}`);
+window.__done = `PASS ${pass}/${tot}`;
+</script>
