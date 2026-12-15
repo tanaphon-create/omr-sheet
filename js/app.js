@@ -1,7 +1,7 @@
 // ตรวจไว — แอปหลัก
-import { call, isDemo, token } from './api.js?v=5';
-import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=5';
-import { analyze, drawOverlay, grayOf, locate } from './omr.js?v=5';
+import { call, isDemo, token } from './api.js?v=6';
+import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=6';
+import { analyze, drawOverlay, grayOf, locate } from './omr.js?v=6';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -501,7 +501,7 @@ function paneDesign() {
         ${W.on ? `
         <label class="f">ชื่อตอน<input class="in" data-bind="written.title" value="${esc(W.title)}" maxlength="80"></label>
         <div class="row" style="gap:18px;align-items:end">
-          <div><div class="f" style="margin-bottom:6px">ตำแหน่ง</div><div class="seg" id="wp">${[['page2', 'หน้า 2 (แยกแผ่น/หลังกระดาษ)'], ['bottom', ex.mcLayout === 'horizontal' ? 'ท้ายหน้าเดียวกัน (เต็มพื้นที่ที่เหลือ)' : 'ท้ายหน้าเดียวกัน']].map(([v, t]) => `<button type="button" data-v="${v}" aria-pressed="${W.place === v}">${t}</button>`).join('')}</div></div>
+          <div><div class="f" style="margin-bottom:6px">ตำแหน่ง</div><div class="seg" id="wp">${[['bottom', ex.mcLayout === 'horizontal' ? 'หน้าเดียวกัน (เต็มพื้นที่ด้านล่าง)' : 'หน้าเดียวกัน (ท้ายหน้า)'], ['page2', 'หน้า 2 (แยกแผ่น/หลังกระดาษ)']].map(([v, t]) => `<button type="button" data-v="${v}" aria-pressed="${W.place === v}">${t}</button>`).join('')}</div></div>
           ${chk('written.scoreTable', 'ตารางคะแนนข้อเขียน')}
         </div>
         <div class="w-items" id="wi">${W.items.map((it, i) => `<div class="w-item" data-i="${i}">
@@ -547,7 +547,15 @@ function paneDesign() {
     const t = e.target, p = t.dataset.bind; if (!p) return;
     if (t.type === 'checkbox') {
       setPath(ex, p, t.checked);
-      if (p === 'written.on') { if (t.checked && !(W.items || []).length) W.items = newWritten().items; changed(); return paneDesign(); }
+      if (p === 'written.on') {
+        if (t.checked) {
+          if (!(W.items || []).length) W.items = newWritten().items;
+          W.place = 'bottom';
+          // ข้อเขียนข้อแรกค่าเริ่มต้นเดิม (6 บรรทัด) → ลดเป็น 3 บรรทัดขั้นต่ำ ให้เหลือที่ปรนัย
+          if (W.items.length === 1 && !W.items[0].q && +W.items[0].lines === 6) W.items[0].lines = 3;
+        }
+        changed(); return paneDesign();
+      }
       if (/^header\.show\.(school|title|studentLine|instructions|panel)$/.test(p)) { changed(); return paneDesign(); }
       changed();
     } else if (t.tagName === 'SELECT') { setPath(ex, p, t.hasAttribute('data-num') ? +t.value : t.value); changed(); }

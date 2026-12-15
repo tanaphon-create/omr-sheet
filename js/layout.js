@@ -48,7 +48,7 @@ export function newExam(o = {}) {
   };
 }
 export function newWritten() {
-  return { on: false, place: 'page2', title: 'ตอนที่ 2 อัตนัย (ข้อเขียน)', scoreTable: true, items: [{ l: '1', q: '', max: 5, lines: 6 }] };
+  return { on: false, place: 'bottom', title: 'ตอนที่ 2 อัตนัย (ข้อเขียน)', scoreTable: true, items: [{ l: '1', q: '', max: 5, lines: 3 }] };
 }
 // เติมค่าที่ขาดให้ชุดเก่า
 // แก้ในอ็อบเจกต์เดิม (ไม่สร้างใหม่) เพื่อให้ตัวแปรที่อ้างถึงอยู่ยังใช้ได้
