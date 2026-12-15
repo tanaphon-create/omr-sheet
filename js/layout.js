@@ -14,7 +14,7 @@ export const LABELS = {
 };
 export const MAX_ROWS = 30, COLS = 4, MAXQ = MAX_ROWS * COLS, ROW_H = 6.1;
 
-export const DEFAULT_SHOW = { school: true, title: true, logo: true, fields: true, studentLine: true, panel: true, instructions: true, example: true, scoreBox: true };
+export const DEFAULT_SHOW = { school: true, title: true, logo: true, fields: true, studentLine: true, panel: true, instructions: true, example: true, scoreBox: true, grader: true };
 export const DEFAULT_FMT = { align: 'center', schoolSize: 5, titleSize: 4.3, fieldSize: 3.5, perRow: 4 };
 
 export function newExam(o = {}) {
@@ -118,8 +118,8 @@ function panelContent(ex, w) {
     wrap(h.instructions, 2.9, w - 6).filter(Boolean).slice(0, 6).forEach((ln) => { y += 3.7; items.push({ t: 'line', y, ln }); });
   }
   if (sh.example) { y += 5; items.push({ t: 'ex', y }); }
-  const sbH = writtenTotal(ex) ? 10.2 : 7.4;
-  if (sh.scoreBox) { y += 2.4; items.push({ t: 'score', y, h: sbH }); y += sbH; }
+  const sbH = 11.4; // ตารางคะแนน: หัว 4.4 + ช่องเขียน 7
+  if (sh.scoreBox || sh.grader) { y += 2.4; items.push({ t: 'score', y, h: sbH }); y += sbH; }
   return { items, h: +(y + 1.8).toFixed(2), sbH };
 }
 
@@ -151,7 +151,7 @@ export function geometry(ex) {
   let top = hd.sepY + 3;
 
   // กล่องเลขประจำตัว / ชุด / คำชี้แจง
-  const panel = sh.panel && (sh.instructions || sh.example || sh.scoreBox);
+  const panel = sh.panel && (sh.instructions || sh.example || sh.scoreBox || sh.grader);
   const hz = ex.idLayout === 'horizontal';
   g.hz = hz;
   let idEnd;
@@ -366,17 +366,25 @@ export function renderSheet(ex, opt = {}) {
           p.push(c(x0 + 44.5, `<path d="M${x0 + 43.4} ${ey - 2.1} l2.2 2.2 M${x0 + 45.6} ${ey - 2.1} l-2.2 2.2" stroke="#111" stroke-width="0.45"/>`));
           p.push(c(x0 + 49.5, `<path d="M${x0 + 48.2} ${ey - 1} a1.3 1.3 0 0 1 2.6 0 z" fill="#111"/>`));
         } else if (it.t === 'score') {
-          // กรอบสูงกว่าเนื้อหา (แบบแนวตั้งเดิม) → วางช่องคะแนนชิดล่าง
-          const by = pc.h < bh - 2 ? bt + bh - 1.8 - it.h : bt + it.y, mc = totalPoints(ex), wt = writtenTotal(ex), bw = w - 6;
-          p.push(`<rect x="${x0 + 3}" y="${by.toFixed(2)}" width="${bw}" height="${it.h}" rx="1" fill="#fff" stroke="#444" stroke-width="0.25"/>`);
-          if (wt) {
-            const half = bw / 2;
-            p.push(T(x0 + 5, by + 4.2, 'ปรนัย', 2.8, { weight: 600 }), dots(x0 + 13.5, x0 + 3 + half - 8.5, by + 4.6), T(x0 + 3 + half - 1.5, by + 4.2, '/ ' + mc, 2.8, { anchor: 'end' }));
-            p.push(T(x0 + 3 + half + 2, by + 4.2, 'ข้อเขียน', 2.8, { weight: 600 }), dots(x0 + 3 + half + 14.5, x0 + w - 11.5, by + 4.6), T(x0 + w - 4.5, by + 4.2, '/ ' + wt, 2.8, { anchor: 'end' }));
-            p.push(T(x0 + 5, by + 8.6, 'รวม', 3, { weight: 700 }), dots(x0 + 12.5, x0 + w - 15, by + 9), T(x0 + w - 4.5, by + 8.6, '/ ' + +(mc + wt).toFixed(2), 3, { anchor: 'end', weight: 700 }));
-          } else {
-            p.push(T(x0 + 5, by + 5, 'คะแนนที่ได้', 3, { weight: 600 }), dots(x0 + 22, x0 + w - 18, by + 5.4));
-            p.push(T(x0 + w - 4.5, by + 5, '/ ' + mc, 3, { anchor: 'end', weight: 600 }));
+          // ตารางคะแนน (ปรนัย | ข้อเขียน | รวม | ผู้ตรวจ) — ช่องล่างเว้นไว้ให้ครูเขียน
+          const by = pc.h < bh - 2 ? bt + bh - 1.8 - it.h : bt + it.y, mc = totalPoints(ex), wt = writtenTotal(ex);
+          const cols = [];
+          if (sh.scoreBox) {
+            if (wt) cols.push({ l: 'ปรนัย', s: 'เต็ม ' + mc }, { l: 'ข้อเขียน', s: 'เต็ม ' + wt }, { l: 'รวม', s: 'เต็ม ' + +(mc + wt).toFixed(2), b: true });
+            else cols.push({ l: 'คะแนนที่ได้', s: 'เต็ม ' + mc, b: true });
+          }
+          if (sh.grader) cols.push({ l: 'ผู้ตรวจ', s: 'ลงชื่อ', g: true });
+          const tx = x0 + 3, tw = w - 6, nScore = cols.filter((c) => !c.g).length;
+          const scoreW = sh.grader ? Math.min(19, (tw * 0.62) / Math.max(1, nScore)) : tw / Math.max(1, nScore);
+          const gW = tw - scoreW * nScore, hh = 4.4;
+          let cx = tx;
+          for (const c of cols) {
+            const cw = c.g ? gW : scoreW;
+            p.push(`<rect x="${cx.toFixed(2)}" y="${by.toFixed(2)}" width="${cw.toFixed(2)}" height="${hh}" fill="#eef0f3" stroke="#444" stroke-width="0.25"/>`);
+            p.push(`<rect x="${cx.toFixed(2)}" y="${(by + hh).toFixed(2)}" width="${cw.toFixed(2)}" height="${(it.h - hh).toFixed(2)}" fill="#fff" stroke="#444" stroke-width="${c.b ? 0.4 : 0.25}"/>`);
+            p.push(T(cx + cw / 2, by + 3.05, c.l + (c.s ? ' (' + c.s.replace('เต็ม ', '') + ')' : ''), 2.5, { anchor: 'middle', weight: 700, max: cw - 1 }));
+            if (c.g) p.push(dots(cx + 2, cx + cw - 2, by + it.h - 1.6));
+            cx += cw;
           }
         }
       }

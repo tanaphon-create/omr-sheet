@@ -1,7 +1,7 @@
 // ตรวจไว — แอปหลัก
-import { call, isDemo, token } from './api.js?v=14';
-import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=14';
-import { analyze, drawOverlay, drawMarks, grayOf, locate, apply, MARK_COLORS } from './omr.js?v=14';
+import { call, isDemo, token } from './api.js?v=15';
+import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=15';
+import { analyze, drawOverlay, drawMarks, grayOf, locate, apply, MARK_COLORS } from './omr.js?v=15';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -543,7 +543,7 @@ function paneDesign() {
           <div class="stack" style="gap:10px;margin-top:10px;${sh.panel ? '' : 'opacity:.5;pointer-events:none'}">
             ${chk('header.show.instructions', 'ข้อความคำชี้แจง')}
             <textarea class="in" data-bind="header.instructions" maxlength="400" rows="3" ${sh.instructions ? '' : 'disabled'} aria-label="คำชี้แจง">${esc(h.instructions)}</textarea>
-            <div class="row" style="gap:18px">${chk('header.show.example', 'ตัวอย่างการฝน')}${chk('header.show.scoreBox', 'ช่องคะแนน')}</div>
+            <div class="row" style="gap:18px">${chk('header.show.example', 'ตัวอย่างการฝน')}${chk('header.show.scoreBox', 'ตารางคะแนน')}${chk('header.show.grader', 'ช่องผู้ตรวจ')}</div>
           </div></div>
       </div>
 
