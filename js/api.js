@@ -1,6 +1,6 @@
 // ตรวจไว — เชื่อมกับ Apps Script ของระบบนี้ (แยกเดี่ยว ไม่ผูกกับเว็บอื่น)
 // ใส่ URL /exec หลัง deploy; ถ้ายังว่างหรือเปิดด้วย ?local=1 จะเป็นโหมดทดลอง (เก็บในเครื่องนี้เท่านั้น)
-export const API_URL = '';
+export const API_URL = 'https://script.google.com/macros/s/AKfycbxTUyU4FhnWsIUJWbTSYP82biNLJOblmJ_FN8UNwK5Jg9wEX4-LE4irdfVOP3nMjjwT1g/exec';
 
 const forceLocal = new URLSearchParams(location.search).has('local');
 export const isDemo = () => forceLocal || !/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(API_URL);
