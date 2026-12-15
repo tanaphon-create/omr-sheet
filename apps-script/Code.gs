@@ -2,7 +2,7 @@
  * ตรวจไว API — Apps Script แยกเดี่ยว (ไม่ผูกกับระบบอื่น)
  * Deploy: Deploy → New deployment → Web app → Execute as: Me, Who has access: Anyone
  * ครั้งแรกจะสร้าง Google Sheet "ตรวจไว — ฐานข้อมูล" ให้เองใน Drive ของเจ้าของสคริปต์
- * Script properties (ไม่บังคับ): REG_CODE = รหัสที่ต้องใส่ตอนสมัคร (ถ้าไม่ตั้ง ใครก็สมัครได้)
+ * แอดมิน: tanaphon@wangchan.ac.th (เพิ่มได้ที่ Script property ADMIN_EMAILS) — ตั้งการสมัครได้ในหน้าผู้ดูแลระบบ
  */
 const TOKEN_DAYS = 30;
 const P = PropertiesService.getScriptProperties();
@@ -90,24 +90,47 @@ function auth(p) {
   if (!u || sign(parts[0] + '.' + parts[1] + '.' + u.salt) !== parts[2]) fail('กรุณาเข้าสู่ระบบใหม่', true);
   return u;
 }
-const pub = (u) => ({ id: u.id, username: u.username, name: u.name });
+// ผู้ดูแลระบบ (เข้าสู่ระบบด้วยอีเมลนี้เป็นชื่อผู้ใช้) — เพิ่มได้ที่ Script property ADMIN_EMAILS (คั่นด้วยจุลภาค)
+const ADMINS = ['tanaphon@wangchan.ac.th'];
+function adminList() { return ADMINS.concat(String(P.getProperty('ADMIN_EMAILS') || '').split(',')).map((s) => s.trim().toLowerCase()).filter(Boolean); }
+const isAdmin = (u) => !!u && adminList().indexOf(String(u.username).toLowerCase()) >= 0;
+const pub = (u) => ({ id: u.id, username: u.username, name: u.name, admin: isAdmin(u) });
+const USER_RE = /^([a-z0-9._-]{3,30}|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})$/;
+function regMode() { const m = P.getProperty('REG_MODE'); return m === 'code' || m === 'closed' ? m : (P.getProperty('REG_CODE') ? 'code' : 'open'); }
+function requireAdmin(p) { const u = auth(p); if (!isAdmin(u)) fail('เฉพาะผู้ดูแลระบบ'); return u; }
+// ชุดข้อสอบที่ผู้ใช้นี้เข้าถึงได้ (เจ้าของ หรือ แอดมิน)
+function examFor(u, id) {
+  const e = rows('exams').find((x) => x.id === id && (x.owner === u.id || isAdmin(u)));
+  if (!e) fail('ไม่พบชุดข้อสอบนี้');
+  return e;
+}
+function examSummaries(ownerId) {
+  const cnt = {};
+  rows('results').forEach((r) => { if (r.owner === ownerId) cnt[r.examId] = (cnt[r.examId] || 0) + 1; });
+  return rows('exams').filter((e) => e.owner === ownerId).map((e) => {
+    let d = {}; try { d = JSON.parse(e.data); } catch (x) {}
+    const f = ((d.header || {}).fields || []).find((x) => x.l === 'วิชา') || {};
+    return { id: e.id, title: e.title, n: d.n, subject: f.v || '', created: e.created, updated: e.updated, count: cnt[e.id] || 0 };
+  });
+}
 
 /* ───── คำสั่ง ───── */
+const WRITES = ['register', 'password', 'saveExam', 'deleteExam', 'saveResults', 'deleteResults', 'adminResetPassword', 'adminDeleteUser', 'adminSetReg'];
 function route(p) {
-  const lock = LockService.getScriptLock();
-  const writes = ['register', 'password', 'saveExam', 'deleteExam', 'saveResults', 'deleteResults'];
-  if (writes.indexOf(p.a) >= 0) lock.waitLock(20000);
-  try { return run(p); } finally { if (writes.indexOf(p.a) >= 0) lock.releaseLock(); }
+  const lock = LockService.getScriptLock(), w = WRITES.indexOf(p.a) >= 0;
+  if (w) lock.waitLock(20000);
+  try { return run(p); } finally { if (w) lock.releaseLock(); }
 }
 
 function run(p) {
   const uname = String(p.username || '').trim().toLowerCase();
   switch (p.a) {
-    case 'config': return { ok: true, needCode: !!P.getProperty('REG_CODE') };
+    case 'config': { const m = regMode(); return { ok: true, needCode: m === 'code', closed: m === 'closed' }; }
     case 'register': {
-      const code = P.getProperty('REG_CODE');
-      if (code && String(p.code || '').trim() !== code) fail('รหัสสมัครใช้งานไม่ถูกต้อง');
-      if (!/^[a-z0-9._-]{3,30}$/.test(uname)) fail('ชื่อผู้ใช้ใช้ a-z 0-9 . _ - ยาว 3–30 ตัว');
+      const m = regMode(), adminReg = adminList().indexOf(uname) >= 0;
+      if (!adminReg && m === 'closed') fail('ปิดรับสมัครชั่วคราว — ติดต่อผู้ดูแลระบบ');
+      if (!adminReg && m === 'code' && String(p.code || '').trim() !== String(P.getProperty('REG_CODE') || '')) fail('รหัสสมัครใช้งานไม่ถูกต้อง');
+      if (!USER_RE.test(uname) || uname.length > 80) fail('ชื่อผู้ใช้ใช้ a-z 0-9 . _ - ยาว 3–30 ตัว หรือใช้อีเมล');
       if (String(p.password || '').length < 6) fail('รหัสผ่านอย่างน้อย 6 ตัว');
       if (rows('users').some((u) => u.username === uname)) fail('ชื่อผู้ใช้นี้มีคนใช้แล้ว');
       const salt = uid() + uid();
@@ -130,20 +153,13 @@ function run(p) {
       put('users', u, u._row);
       return { ok: true, token: makeToken(u) };
     }
-    case 'listExams': {
-      const u = auth(p), res = rows('results'), cnt = {};
-      res.forEach((r) => { if (r.owner === u.id) cnt[r.examId] = (cnt[r.examId] || 0) + 1; });
-      return { ok: true, exams: rows('exams').filter((e) => e.owner === u.id).map((e) => {
-        let d = {}; try { d = JSON.parse(e.data); } catch (x) {}
-        const f = ((d.header || {}).fields || []).find((x) => x.l === 'วิชา') || {};
-        return { id: e.id, title: e.title, n: d.n, subject: f.v || '', created: e.created, updated: e.updated, count: cnt[e.id] || 0 };
-      }) };
-    }
+    case 'listExams': return { ok: true, exams: examSummaries(auth(p).id) };
     case 'getExam': {
-      const u = auth(p), e = rows('exams').find((x) => x.id === p.id && x.owner === u.id);
-      if (!e) fail('ไม่พบชุดข้อสอบนี้');
+      const u = auth(p), e = examFor(u, p.id);
       const d = JSON.parse(e.data); d.id = e.id; d.updated = e.updated;
-      return { ok: true, exam: d };
+      const out = { ok: true, exam: d };
+      if (e.owner !== u.id) { const o = rows('users').find((x) => x.id === e.owner) || {}; out.owner = { name: o.name || '', username: o.username || '' }; }
+      return out;
     }
     case 'saveExam': {
       const u = auth(p), d = p.exam || {};
@@ -151,31 +167,29 @@ function run(p) {
       const json = JSON.stringify(data);
       if (json.length > 49000) fail('ข้อมูลชุดนี้ใหญ่เกินไป (ลองใช้โลโก้ไฟล์เล็กลง หรือลดรายชื่อ)');
       const t = now();
-      const e = d.id && rows('exams').find((x) => x.id === d.id && x.owner === u.id);
-      if (e) { put('exams', { id: e.id, owner: u.id, title: data.title, data: json, created: e.created, updated: t }, e._row); return { ok: true, id: e.id, updated: t }; }
+      const e = d.id && rows('exams').find((x) => x.id === d.id && (x.owner === u.id || isAdmin(u)));
+      if (e) { put('exams', { id: e.id, owner: e.owner, title: data.title, data: json, created: e.created, updated: t }, e._row); return { ok: true, id: e.id, updated: t }; }
       const id = uid();
       put('exams', { id, owner: u.id, title: data.title, data: json, created: t, updated: t });
       return { ok: true, id, updated: t };
     }
     case 'deleteExam': {
-      const u = auth(p), e = rows('exams').find((x) => x.id === p.id && x.owner === u.id);
-      if (!e) fail('ไม่พบชุดข้อสอบนี้');
-      del('results', rows('results').filter((r) => r.examId === e.id && r.owner === u.id).map((r) => r._row));
+      const e = examFor(auth(p), p.id);
+      del('results', rows('results').filter((r) => r.examId === e.id).map((r) => r._row));
       del('exams', [e._row]);
       return { ok: true };
     }
     case 'listResults': {
-      const u = auth(p);
-      return { ok: true, results: rows('results').filter((r) => r.examId === p.examId && r.owner === u.id).map(clean) };
+      const e = examFor(auth(p), p.examId);
+      return { ok: true, results: rows('results').filter((r) => r.examId === e.id).map(clean) };
     }
     case 'saveResults': {
-      const u = auth(p);
-      if (!rows('exams').some((x) => x.id === p.examId && x.owner === u.id)) fail('ไม่พบชุดข้อสอบนี้');
-      const all = rows('results').filter((r) => r.examId === p.examId && r.owner === u.id), t = now(), saved = [];
+      const e = examFor(auth(p), p.examId);
+      const all = rows('results').filter((r) => r.examId === e.id), t = now(), saved = [];
       (p.rows || []).slice(0, 300).forEach((r) => {
         const sid = String(r.sid || '').slice(0, 20);
         let x = (r.id && all.find((y) => y.id === r.id)) || (sid && sid.indexOf('?') < 0 && all.find((y) => y.sid === sid));
-        const o = { examId: p.examId, owner: u.id, sid, name: String(r.name || '').slice(0, 80), set: +r.set || 0,
+        const o = { examId: e.id, owner: e.owner, sid, name: String(r.name || '').slice(0, 80), set: +r.set || 0,
           ans: String(r.ans || '').slice(0, 200), score: +r.score || 0, updated: t };
         // คะแนนข้อเขียน: ถ้าไม่ส่งมา (เช่น ตรวจปรนัยซ้ำ) ให้คงค่าเดิมไว้
         o.extra = Array.isArray(r.w) ? JSON.stringify({ w: r.w.slice(0, 40).map((v) => (v === '' || v == null ? '' : +v)) }) : (x ? x.extra : '');
@@ -186,9 +200,48 @@ function run(p) {
       return { ok: true, results: saved };
     }
     case 'deleteResults': {
-      const u = auth(p), ids = p.ids || [];
-      del('results', rows('results').filter((r) => r.examId === p.examId && r.owner === u.id && ids.indexOf(r.id) >= 0).map((r) => r._row));
+      const e = examFor(auth(p), p.examId), ids = p.ids || [];
+      del('results', rows('results').filter((r) => r.examId === e.id && ids.indexOf(r.id) >= 0).map((r) => r._row));
       return { ok: true };
+    }
+
+    /* ── ผู้ดูแลระบบ ── */
+    case 'adminOverview': {
+      requireAdmin(p);
+      const ex = {}, rs = {};
+      rows('exams').forEach((e) => (ex[e.owner] = (ex[e.owner] || 0) + 1));
+      rows('results').forEach((r) => (rs[r.owner] = (rs[r.owner] || 0) + 1));
+      return { ok: true, regMode: regMode(), regCode: P.getProperty('REG_CODE') || '',
+        users: rows('users').map((u) => ({ ...pub(u), created: u.created, exams: ex[u.id] || 0, results: rs[u.id] || 0 })) };
+    }
+    case 'adminUserExams': { requireAdmin(p); return { ok: true, exams: examSummaries(String(p.userId)) }; }
+    case 'adminResetPassword': {
+      requireAdmin(p);
+      const u = rows('users').find((x) => x.id === p.userId);
+      if (!u) fail('ไม่พบผู้ใช้');
+      if (String(p.password || '').length < 6) fail('รหัสผ่านอย่างน้อย 6 ตัว');
+      u.salt = uid() + uid(); u.hash = pwHash(u.salt, p.password); // เปลี่ยน salt = โทเคนเดิมของผู้ใช้นั้นใช้ไม่ได้
+      put('users', u, u._row);
+      return { ok: true };
+    }
+    case 'adminDeleteUser': {
+      const me = requireAdmin(p);
+      const u = rows('users').find((x) => x.id === p.userId);
+      if (!u) fail('ไม่พบผู้ใช้');
+      if (u.id === me.id) fail('ลบบัญชีของตัวเองไม่ได้');
+      del('results', rows('results').filter((r) => r.owner === u.id).map((r) => r._row));
+      del('exams', rows('exams').filter((e) => e.owner === u.id).map((e) => e._row));
+      del('users', [u._row]);
+      return { ok: true };
+    }
+    case 'adminSetReg': {
+      requireAdmin(p);
+      const m = ['open', 'code', 'closed'].indexOf(p.mode) >= 0 ? p.mode : 'open';
+      const code = String(p.code || '').trim().slice(0, 40);
+      if (m === 'code' && code.length < 4) fail('รหัสสมัครอย่างน้อย 4 ตัว');
+      P.setProperty('REG_MODE', m);
+      if (m === 'code') P.setProperty('REG_CODE', code);
+      return { ok: true, regMode: m, regCode: P.getProperty('REG_CODE') || '' };
     }
   }
   fail('ไม่รู้จักคำสั่ง');

@@ -1,7 +1,7 @@
 // ตรวจไว — แอปหลัก
-import { call, isDemo, token } from './api.js?v=2';
-import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=2';
-import { analyze, drawOverlay, grayOf, locate } from './omr.js?v=2';
+import { call, isDemo, token } from './api.js?v=3';
+import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=3';
+import { analyze, drawOverlay, grayOf, locate } from './omr.js?v=3';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -11,6 +11,7 @@ const S = { user: null, exam: null, results: [], tab: 'design', keySet: 0 };
 
 /* ───── ไอคอน ───── */
 const I = {
+  shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>',
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
   print: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v7H6z"/></svg>',
@@ -72,6 +73,7 @@ function topbar() {
     <div class="menu"><button class="btn ghost" id="um" aria-haspopup="true" aria-expanded="false"><span class="avatar" aria-hidden="true">${esc((u.name || u.username)[0] || '?')}</span><span class="sr">เมนูผู้ใช้</span><span class="u-name">${esc(u.name)}</span></button>
       <div class="menu-pop" id="ump" role="menu">
         <div style="padding:8px 12px 6px;color:var(--muted);font-size:13px">เข้าสู่ระบบเป็น <b>${esc(u.username)}</b></div>
+        ${u.admin ? `<button role="menuitem" id="m-admin">${I.shield} ผู้ดูแลระบบ</button>` : ''}
         <button role="menuitem" id="m-pw">${I.key} เปลี่ยนรหัสผ่าน</button>
         <button role="menuitem" id="m-out">${I.out} ออกจากระบบ</button>
       </div></div>
@@ -80,6 +82,7 @@ function topbar() {
 function bindTopbar() {
   const b = $('#um'), p = $('#ump');
   b.onclick = (e) => { e.stopPropagation(); const o = p.classList.toggle('open'); b.setAttribute('aria-expanded', o); };
+  if ($('#m-admin')) $('#m-admin').onclick = () => (location.hash = '#/admin');
   $('#m-out').onclick = async () => { try { await call('logout'); } catch {} token.set(''); S.user = null; location.hash = '#/login'; };
   $('#m-pw').onclick = () => modal(`<h2>เปลี่ยนรหัสผ่าน</h2><form id="pwf" class="stack" style="margin-top:14px">
       <label class="f">รหัสผ่านเดิม<input class="in" type="password" name="old" required autocomplete="current-password"></label>
@@ -103,6 +106,7 @@ async function route() {
   if (h === 'login') { history.replaceState(null, '', '#/'); return viewHome(); }
   const m = h.match(/^exam\/([\w-]+)(?:\/(\w+))?/);
   if (m) return viewExam(m[1], m[2]);
+  if (h === 'admin' && S.user.admin) return viewAdmin();
   return viewHome();
 }
 document.addEventListener('click', () => { const p = $('#ump'), b = $('#um'); if (p) { p.classList.remove('open'); b.setAttribute('aria-expanded', 'false'); } });
@@ -135,10 +139,11 @@ async function viewLogin() {
       <h2 id="ah">เข้าสู่ระบบ</h2><p id="as" style="color:var(--muted);margin:0">เข้าสู่ระบบเพื่อดูชุดข้อสอบและผลคะแนนของคุณ</p>
       <form id="af" novalidate>
         <label class="f" data-r hidden>ชื่อที่แสดง<input class="in" name="name" autocomplete="name" placeholder="เช่น ครูสมชาย ใจดี"></label>
-        <label class="f">ชื่อผู้ใช้<input class="in" name="username" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="a-z 0-9"></label>
+        <label class="f">ชื่อผู้ใช้ หรืออีเมล<input class="in" name="username" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="a-z 0-9 หรือ name@example.com"></label>
         <label class="f">รหัสผ่าน<input class="in" type="password" name="password" required autocomplete="current-password"></label>
         <label class="f" data-r hidden>ยืนยันรหัสผ่าน<input class="in" type="password" name="password2" autocomplete="new-password"></label>
-        ${cfg.needCode ? '<label class="f" data-r hidden>รหัสสมัครใช้งาน (ขอจากผู้ดูแล)<input class="in" name="code"></label>' : ''}
+        ${cfg.needCode ? '<label class="f" data-r hidden>รหัสสมัครใช้งาน (ขอจากผู้ดูแลระบบ)<input class="in" name="code" autocomplete="off"></label>' : ''}
+        ${cfg.closed ? '<p class="badge warn" data-r hidden style="white-space:normal;border-radius:10px;padding:8px 12px">ขณะนี้ปิดรับสมัคร — ติดต่อผู้ดูแลระบบเพื่อขอบัญชี</p>' : ''}
         <div class="err" id="ae" role="alert"></div>
         <button class="btn primary" id="ab" style="min-height:46px">เข้าสู่ระบบ</button>
         <p style="text-align:center;margin:0;color:var(--muted)" id="asw">ยังไม่มีบัญชี? <a href="#" id="tg">สมัครใช้งานฟรี</a></p>
@@ -165,7 +170,7 @@ async function viewLogin() {
     if (!f.username.value.trim()) return bad(f.username, 'ใส่ชื่อผู้ใช้');
     if (!f.password.value) return bad(f.password, 'ใส่รหัสผ่าน');
     if (mode === 'register') {
-      if (!/^[a-zA-Z0-9._-]{3,30}$/.test(f.username.value.trim())) return bad(f.username, 'ชื่อผู้ใช้ใช้ a-z 0-9 . _ - ยาว 3–30 ตัว');
+      if (!/^([a-zA-Z0-9._-]{3,30}|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})$/.test(f.username.value.trim())) return bad(f.username, 'ชื่อผู้ใช้ใช้ a-z 0-9 . _ - ยาว 3–30 ตัว หรือใช้อีเมล');
       if (f.password.value.length < 6) return bad(f.password, 'รหัสผ่านอย่างน้อย 6 ตัว');
       if (f.password.value !== f.password2.value) return bad(f.password2, 'รหัสผ่านทั้งสองช่องไม่ตรงกัน');
     }
@@ -234,6 +239,88 @@ async function viewHome() {
   $('#list').onkeydown = (e) => { const c = e.target.closest('[data-id]'); if (c && e.key === 'Enter' && e.target === c) location.hash = `#/exam/${c.dataset.id}`; };
 }
 
+/* ───── ผู้ดูแลระบบ ───── */
+function tempPassword() {
+  const c = 'abcdefghjkmnpqrstuvwxyz23456789', b = crypto.getRandomValues(new Uint8Array(8));
+  return Array.from(b, (x) => c[x % c.length]).join('');
+}
+async function viewAdmin() {
+  document.title = 'ผู้ดูแลระบบ — ตรวจไว';
+  S.exam = null;
+  app.innerHTML = `${topbar()}<main id="main" class="wrap"><div class="boot"><span class="spinner"></span> กำลังโหลดข้อมูลผู้ใช้…</div></main>`;
+  bindTopbar();
+  let D;
+  try { D = await call('adminOverview'); }
+  catch (e) { handle(e); $('#main').innerHTML = `<div class="card empty"><h3>โหลดไม่สำเร็จ</h3><p>${esc(e.message)}</p><a class="btn" href="#/">กลับหน้าแรก</a></div>`; return; }
+  const users = D.users.sort((a, b) => String(b.created).localeCompare(String(a.created)));
+  const tot = (k) => users.reduce((s, u) => s + (u[k] || 0), 0);
+  $('#main').innerHTML = `
+    <div class="hello"><div><h1 class="row" style="gap:10px">${I.shield.replace('<svg', '<svg width="28" height="28"')} ผู้ดูแลระบบ</h1><p>จัดการผู้ใช้ทั้งหมด ดูชุดข้อสอบและผลคะแนนของทุกคน และตั้งค่าการสมัคร</p></div>
+      <a class="btn" href="#/">${I.back} ชุดข้อสอบของฉัน</a></div>
+    <div class="stats">
+      <div class="card stat"><b>${users.length}</b><span>ผู้ใช้</span></div>
+      <div class="card stat"><b>${tot('exams')}</b><span>ชุดข้อสอบทั้งหมด</span></div>
+      <div class="card stat"><b>${tot('results')}</b><span>กระดาษที่ตรวจแล้ว</span></div>
+    </div>
+    <div class="card pad stack" style="margin-bottom:18px">
+      <div><h2>การสมัครใช้งาน</h2><p class="hint" style="margin:2px 0 0">ผู้ดูแลระบบ (${esc(S.user.username)}) สมัคร/เข้าสู่ระบบได้เสมอ ไม่ว่าจะตั้งแบบไหน</p></div>
+      <div class="seg" id="rm" role="group" aria-label="โหมดการสมัคร">${[['open', 'เปิดให้ทุกคน'], ['code', 'ต้องใช้รหัสสมัคร'], ['closed', 'ปิดรับสมัคร']].map(([v, t]) => `<button type="button" data-v="${v}" aria-pressed="${D.regMode === v}">${t}</button>`).join('')}</div>
+      <div class="row" id="rcw" ${D.regMode === 'code' ? '' : 'hidden'}><label class="f grow" style="max-width:320px">รหัสสมัคร (บอกครูที่ต้องการให้ใช้)<input class="in" id="rc" value="${esc(D.regCode)}" maxlength="40" autocomplete="off"></label>
+        <button class="btn sm" id="rcg" style="align-self:end">สุ่มรหัส</button></div>
+      <div class="row"><button class="btn primary sm" id="rsave">บันทึกการตั้งค่า</button><span class="hint" id="rst"></span></div>
+    </div>
+    <div class="card pad">
+      <div class="section-title"><h2>ผู้ใช้ทั้งหมด</h2><input class="in" id="uq" type="search" placeholder="ค้นหาชื่อ/ชื่อผู้ใช้" style="max-width:240px;min-height:36px" aria-label="ค้นหาผู้ใช้"></div>
+      <div class="table-wrap"><table class="t"><thead><tr><th>ชื่อ</th><th>ชื่อผู้ใช้</th><th>สมัครเมื่อ</th><th class="num">ชุดข้อสอบ</th><th class="num">ตรวจแล้ว</th><th><span class="sr">จัดการ</span></th></tr></thead><tbody id="ut"></tbody></table></div>
+    </div>`;
+  let mode = D.regMode;
+  $('#rm').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; mode = b.dataset.v; $$('#rm button').forEach((x) => x.setAttribute('aria-pressed', x === b)); $('#rcw').hidden = mode !== 'code'; $('#rst').textContent = 'ยังไม่ได้บันทึก'; };
+  $('#rcg').onclick = () => { $('#rc').value = tempPassword().slice(0, 6).toUpperCase(); $('#rst').textContent = 'ยังไม่ได้บันทึก'; };
+  $('#rsave').onclick = async (e) => {
+    try { const r = await busy(e.currentTarget, () => call('adminSetReg', { mode, code: $('#rc').value })); $('#rst').textContent = ''; toast(r.regMode === 'code' ? `ตั้งรหัสสมัครแล้ว: ${r.regCode}` : r.regMode === 'closed' ? 'ปิดรับสมัครแล้ว' : 'เปิดให้ทุกคนสมัครแล้ว', 'ok'); }
+    catch (x) { $('#rst').textContent = x.message; }
+  };
+  const draw = () => {
+    const q = ($('#uq').value || '').toLowerCase();
+    const list = users.filter((u) => !q || (u.name + ' ' + u.username).toLowerCase().includes(q));
+    $('#ut').innerHTML = list.map((u) => `<tr data-u="${esc(u.id)}"><td><b>${esc(u.name)}</b> ${u.admin ? '<span class="badge pri">แอดมิน</span>' : ''}${u.id === S.user.id ? ' <span class="badge">คุณ</span>' : ''}</td>
+      <td>${esc(u.username)}</td><td>${fmtDate(u.created)}</td><td class="num">${u.exams}</td><td class="num">${u.results}</td>
+      <td style="text-align:right;white-space:nowrap"><button class="btn sm" data-ex="${esc(u.id)}" ${u.exams ? '' : 'disabled'}>ดูชุดข้อสอบ</button>
+        <button class="btn ghost sm icon" data-pw="${esc(u.id)}" title="รีเซ็ตรหัสผ่าน" aria-label="รีเซ็ตรหัสผ่าน ${esc(u.username)}">${I.key}</button>
+        ${u.id === S.user.id ? '' : `<button class="btn ghost sm icon danger" data-del="${esc(u.id)}" title="ลบผู้ใช้" aria-label="ลบผู้ใช้ ${esc(u.username)}">${I.trash}</button>`}</td></tr>
+      <tr class="sub-row" data-for="${esc(u.id)}" hidden><td colspan="6"></td></tr>`).join('') || '<tr><td colspan="6" class="hint" style="text-align:center;padding:24px">ไม่พบผู้ใช้</td></tr>';
+  };
+  draw();
+  $('#uq').oninput = draw;
+  $('#ut').onclick = async (e) => {
+    const bEx = e.target.closest('[data-ex]'), bPw = e.target.closest('[data-pw]'), bDel = e.target.closest('[data-del]');
+    if (bEx) {
+      const id = bEx.dataset.ex, row = $(`tr[data-for="${id}"]`), cell = row.firstElementChild;
+      if (!row.hidden) { row.hidden = true; return; }
+      row.hidden = false; cell.innerHTML = '<span class="spinner"></span> กำลังโหลด…';
+      try {
+        const { exams } = await call('adminUserExams', { userId: id });
+        cell.innerHTML = exams.length ? `<div class="admin-exams">${exams.sort((a, b) => String(b.updated).localeCompare(String(a.updated))).map((x) => `<a class="admin-exam" href="#/exam/${esc(x.id)}/results"><b>${esc(x.title)}</b><span class="hint">${x.n || 0} ข้อ${x.subject ? ' · ' + esc(x.subject) : ''} · ตรวจแล้ว ${x.count} · แก้ไข ${fmtDate(x.updated)}</span></a>`).join('')}</div>` : '<span class="hint">ไม่มีชุดข้อสอบ</span>';
+      } catch (x) { cell.textContent = x.message; }
+    } else if (bPw) {
+      const u = users.find((x) => x.id === bPw.dataset.pw), pw = tempPassword();
+      const ok = await confirmBox('รีเซ็ตรหัสผ่าน?', `ตั้งรหัสผ่านใหม่ให้ <b>${esc(u.name)}</b> (${esc(u.username)}) — ผู้ใช้จะต้องเข้าสู่ระบบใหม่ด้วยรหัสชั่วคราวที่ระบบสุ่มให้`, 'รีเซ็ต', false);
+      if (!ok) return;
+      try {
+        await call('adminResetPassword', { userId: u.id, password: pw });
+        modal(`<h2>รหัสผ่านชั่วคราว</h2><p style="color:var(--muted);margin:6px 0 12px">แจ้งรหัสนี้ให้ ${esc(u.name)} แล้วให้เปลี่ยนรหัสเองที่เมนู “เปลี่ยนรหัสผ่าน”</p>
+          <div class="temp-pw">${esc(pw)}</div><div class="modal-foot"><button class="btn" id="cpw">คัดลอก</button><button class="btn primary" data-close="">เสร็จ</button></div>`,
+        { onOpen: (m) => { $('#cpw', m).onclick = async () => { try { await navigator.clipboard.writeText(pw); toast('คัดลอกแล้ว', 'ok'); } catch { toast('คัดลอกไม่ได้ — จดรหัสไว้แทน', 'bad'); } }; } });
+      } catch (x) { handle(x); }
+    } else if (bDel) {
+      const u = users.find((x) => x.id === bDel.dataset.del);
+      const ok = await confirmBox('ลบผู้ใช้?', `บัญชี <b>${esc(u.name)}</b> (${esc(u.username)}) พร้อมชุดข้อสอบ ${u.exams} ชุด และผลคะแนน ${u.results} รายการ จะถูกลบถาวร กู้คืนไม่ได้`, 'ลบถาวร');
+      if (!ok) return;
+      try { await call('adminDeleteUser', { userId: u.id }); users.splice(users.indexOf(u), 1); toast('ลบผู้ใช้แล้ว'); draw(); } catch (x) { handle(x); }
+    }
+  };
+}
+
 function createDialog() {
   modal(`<h2>สร้างกระดาษคำตอบ</h2><p class="hint" style="margin:0">แก้รายละเอียดทั้งหมดได้ภายหลัง</p>
     <form id="cf" class="stack" style="margin-top:16px">
@@ -266,14 +353,15 @@ async function viewExam(id, tab) {
     app.innerHTML = `${topbar()}<main id="main" class="wrap"><div class="boot"><span class="spinner"></span> กำลังโหลด…</div></main>`; bindTopbar();
     try {
       const [e, r] = await Promise.all([call('getExam', { id }), call('listResults', { examId: id })]);
-      S.exam = normalize(e.exam); S.results = r.results; S.keySet = 0;
+      S.exam = normalize(e.exam); S.results = r.results; S.keySet = 0; S.owner = e.owner || null;
     } catch (x) { handle(x); $('#main').innerHTML = `<div class="card empty"><h3>เปิดชุดข้อสอบไม่ได้</h3><p>${esc(x.message)}</p><a class="btn" href="#/">กลับหน้าแรก</a></div>`; return; }
   }
   S.tab = TABS.some((t) => t[0] === tab) ? tab : 'design';
   const ex = S.exam;
   document.title = `${ex.title} — ตรวจไว`;
   app.innerHTML = `${topbar()}<main id="main" class="wrap">
-    <div class="exam-head"><a class="btn ghost icon" href="#/" aria-label="กลับหน้าแรก">${I.back}</a>
+    ${S.owner ? `<div class="card pad admin-banner">${I.shield}<div class="grow">กำลังดูข้อมูลของ <b>${esc(S.owner.name)}</b> <span class="hint">(${esc(S.owner.username)})</span> ในฐานะผู้ดูแลระบบ — แก้ไขได้ และจะบันทึกลงบัญชีของเจ้าของ</div><a class="btn sm" href="#/admin">กลับหน้าผู้ดูแล</a></div>` : ''}
+    <div class="exam-head"><a class="btn ghost icon" href="${S.owner ? '#/admin' : '#/'}" aria-label="กลับ">${I.back}</a>
       <div class="grow"><h1 id="et">${esc(ex.title)}</h1><span class="save-state" id="ss">บันทึกแล้ว</span></div>
       <button class="btn sm" id="ren">${I.edit} เปลี่ยนชื่อ</button></div>
     <nav class="tabs" role="tablist" aria-label="ขั้นตอน">${TABS.map((t, i) => `<button role="tab" aria-selected="${t[0] === S.tab}" data-tab="${t[0]}"><span class="n">${i + 1}</span><span>${t[1]}</span></button>`).join('')}</nav>
