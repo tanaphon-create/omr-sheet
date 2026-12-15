@@ -310,3 +310,7 @@ table.t td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .cam-band .sc small { font-size: 15px; opacity: .8; font-weight: 600; }
 .cam-band .who { font-size: 14px; line-height: 1.35; min-width: 0; overflow: hidden; }
 .cam-band .who small { opacity: .85; }
+
+/* กำลังอัปเดตข้อมูลเบื้องหลัง */
+.sync-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--soft); margin-left: 6px; }
+.sync-pill .spinner { width: 12px; height: 12px; border-width: 2px; }

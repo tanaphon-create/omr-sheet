@@ -9,15 +9,32 @@ const TK = 'tv_token';
 export const token = { get: () => { try { return localStorage.getItem(TK) || ''; } catch { return ''; } },
   set: (t) => { try { t ? localStorage.setItem(TK, t) : localStorage.removeItem(TK); } catch {} } };
 
+// คำสั่งอ่านอย่างเดียว ลองซ้ำได้ปลอดภัย · คำสั่งบันทึกที่ซ้ำแล้วไม่เกิดข้อมูลซ้ำ (upsert) ลองซ้ำได้ 1 ครั้ง
+const READS = new Set(['config', 'me', 'boot', 'listExams', 'getExam', 'openExam', 'listResults', 'sheetInfo', 'adminOverview', 'adminUserExams', 'sheetPullRoster']);
+const SAFE_WRITES = new Set(['saveResults', 'sheetSync', 'adminSetReg', 'adminSetStatus']);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function call(a, body = {}) {
   const payload = { a, token: token.get(), ...body };
   if (isDemo()) return mock(payload);
-  let r;
-  try { r = await fetch(API_URL, { method: 'POST', body: JSON.stringify(payload) }); } // text/plain → ไม่มี preflight
-  catch { throw Object.assign(new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ — ตรวจอินเทอร์เน็ต'), { net: true }); }
-  let j; try { j = await r.json(); } catch { throw new Error('เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง'); }
-  if (!j.ok) throw Object.assign(new Error(j.error || 'เกิดข้อผิดพลาด'), { auth: !!j.auth });
-  return j;
+  const tries = READS.has(a) ? 3 : SAFE_WRITES.has(a) || (a === 'saveExam' && body.exam && body.exam.id) ? 2 : 1;
+  let lastErr;
+  for (let i = 0; i < tries; i++) {
+    if (i) await sleep(700 * i);
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), READS.has(a) ? 25000 : 45000);
+    let r;
+    try { r = await fetch(API_URL, { method: 'POST', body: JSON.stringify(payload), signal: ctl.signal }); } // text/plain → ไม่มี preflight
+    catch (e) {
+      clearTimeout(timer);
+      lastErr = Object.assign(new Error(navigator.onLine === false ? 'ไม่ได้เชื่อมต่ออินเทอร์เน็ต' : e.name === 'AbortError' ? 'เซิร์ฟเวอร์ตอบช้าเกินไป — ลองใหม่อีกครั้ง' : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ — ตรวจอินเทอร์เน็ต'), { net: true });
+      continue;
+    }
+    clearTimeout(timer);
+    if (r.status >= 500) { lastErr = Object.assign(new Error('เซิร์ฟเวอร์ไม่ว่างชั่วคราว — ลองใหม่อีกครั้ง'), { net: true }); continue; }
+    let j; try { j = await r.json(); } catch { lastErr = Object.assign(new Error('เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง — ลองใหม่อีกครั้ง'), { net: true }); continue; }
+    if (!j.ok) throw Object.assign(new Error(j.error || 'เกิดข้อผิดพลาด'), { auth: !!j.auth });
+    return j;
+  }
+  throw lastErr;
 }
 
 /* ───── โหมดทดลอง: จำลองเซิร์ฟเวอร์ใน localStorage ───── */
@@ -80,6 +97,12 @@ async function mock(p) {
       u.h = await hash(u.username + ':' + p.password); save(); return { ok: true };
     }
     case 'listExams': return { ok: true, exams: summaries(me().id) };
+    case 'boot': { const u = me(); return { ok: true, user: user(u), exams: summaries(u.id) }; }
+    case 'openExam': {
+      const u = me(), e = own(p.id), out = { ok: true, exam: { ...e.data, id: e.id, updated: e.updated }, results: D.results.filter((r) => r.examId === e.id) };
+      if (e.owner !== u.id) { const o = D.users.find((x) => x.id === e.owner) || {}; out.owner = { name: o.name || '', username: o.username || '' }; }
+      return out;
+    }
     case 'getExam': {
       const u = me(), e = own(p.id), out = { ok: true, exam: { ...e.data, id: e.id, updated: e.updated } };
       if (e.owner !== u.id) { const o = D.users.find((x) => x.id === e.owner) || {}; out.owner = { name: o.name || '', username: o.username || '' }; }

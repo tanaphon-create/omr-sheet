@@ -1,12 +1,19 @@
 // ตรวจไว — แอปหลัก
-import { call, isDemo, token } from './api.js?v=9';
-import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=9';
-import { analyze, drawOverlay, drawMarks, grayOf, locate } from './omr.js?v=9';
+import { call, isDemo, token } from './api.js?v=10';
+import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=10';
+import { analyze, drawOverlay, drawMarks, grayOf, locate } from './omr.js?v=10';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const app = $('#app');
+// จำข้อมูลล่าสุดไว้ในเครื่อง เพื่อเปิดหน้าได้ทันที (ล้างเมื่อออกจากระบบ)
+const cache = {
+  get(k) { try { return JSON.parse(localStorage.getItem('tvc_' + k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem('tvc_' + k, JSON.stringify(v)); } catch { try { cache.clear(true); localStorage.setItem('tvc_' + k, JSON.stringify(v)); } catch {} } },
+  clear(keepUser) { try { Object.keys(localStorage).filter((k) => k.startsWith('tvc_') && !(keepUser && k === 'tvc_user')).forEach((k) => localStorage.removeItem(k)); } catch {} },
+};
+function cacheExam() { if (S.exam && S.exam.id) cache.set('ex_' + S.exam.id, { exam: S.exam, results: S.results, owner: S.owner }); }
 const S = { user: null, exam: null, results: [], tab: 'design', keySet: 0 };
 
 /* ───── ไอคอน ───── */
@@ -60,7 +67,7 @@ async function busy(btn, fn) {
 }
 function handle(e) {
   console.error(e);
-  if (e.auth) { token.set(''); S.user = null; location.hash = '#/login'; }
+  if (e.auth) { token.set(''); S.user = null; S.exam = null; cache.clear(); location.hash = '#/login'; }
   toast(e.message || 'เกิดข้อผิดพลาด', 'bad');
 }
 const fmtDate = (s) => { if (!s) return ''; const d = new Date(s); return isNaN(d) ? '' : d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' }); };
@@ -84,7 +91,7 @@ function bindTopbar() {
   const b = $('#um'), p = $('#ump');
   b.onclick = (e) => { e.stopPropagation(); const o = p.classList.toggle('open'); b.setAttribute('aria-expanded', o); };
   if ($('#m-admin')) $('#m-admin').onclick = () => (location.hash = '#/admin');
-  $('#m-out').onclick = async () => { try { await call('logout'); } catch {} token.set(''); S.user = null; try { window.google && google.accounts.id.disableAutoSelect(); } catch {} location.hash = '#/login'; };
+  $('#m-out').onclick = async () => { try { await call('logout'); } catch {} token.set(''); S.user = null; S.exam = null; cache.clear(); try { window.google && google.accounts.id.disableAutoSelect(); } catch {} location.hash = '#/login'; };
   $('#m-pw').onclick = () => modal(`<h2>${S.user.hasPassword === false ? 'ตั้งรหัสผ่านสำรอง' : 'เปลี่ยนรหัสผ่าน'}</h2>${S.user.hasPassword === false ? '<p class="hint" style="margin:4px 0 0">บัญชีนี้เข้าด้วย Google — ตั้งรหัสผ่านไว้ใช้เข้าด้วยอีเมล + รหัสผ่านได้ด้วย (ไม่บังคับ)</p>' : ''}<form id="pwf" class="stack" style="margin-top:14px">
       ${S.user.hasPassword === false ? '<input type="hidden" name="old" value="">' : '<label class="f">รหัสผ่านเดิม<input class="in" type="password" name="old" required autocomplete="current-password"></label>'}
       <label class="f">รหัสผ่านใหม่ (อย่างน้อย 6 ตัว)<input class="in" type="password" name="pw" required minlength="6" autocomplete="new-password"></label>
@@ -101,7 +108,14 @@ function bindTopbar() {
 async function route() {
   const h = location.hash.replace(/^#\/?/, '');
   if (!S.user && token.get()) {
-    try { S.user = (await call('me')).user; } catch { token.set(''); }
+    S.user = cache.get('user');
+    if (!S.user) {
+      try { const b = await call('boot'); S.user = b.user; cache.set('user', b.user); S.bootData = b; S.bootAt = Date.now(); }
+      catch (e) {
+        if (e.auth) { token.set(''); cache.clear(); }
+        else { app.innerHTML = `<main id="main" class="wrap"><div class="card empty"><h3>เชื่อมต่อเซิร์ฟเวอร์ไม่ได้</h3><p>${esc(e.message)}</p><button class="btn primary" onclick="location.reload()">ลองใหม่</button></div></main>`; return; }
+      }
+    }
   }
   if (!S.user) { if (h !== 'login') history.replaceState(null, '', '#/login'); return viewLogin(); }
   if (h === 'login') { history.replaceState(null, '', '#/'); return viewHome(); }
@@ -173,7 +187,7 @@ async function viewLogin() {
     try {
       const r = await busy(null, () => call('google', { credential: cred, code: f.code ? f.code.value : '' }));
       if (r.pending) { if (gn) gn.textContent = gt; err.textContent = ''; return modal(`<h2>ส่งคำขอใช้งานแล้ว</h2><p style="color:var(--muted)">${esc(r.message)}</p><div class="modal-foot"><button class="btn primary" data-close="">ตกลง</button></div>`); }
-      token.set(r.token); S.user = r.user; if (r.created) toast('สร้างบัญชีด้วย Google แล้ว ยินดีต้อนรับ', 'ok');
+      token.set(r.token); S.user = r.user; cache.set('user', r.user); if (r.created) toast('สร้างบัญชีด้วย Google แล้ว ยินดีต้อนรับ', 'ok');
       location.hash = '#/'; route();
     } catch (x) {
       if (gn) gn.textContent = gt;
@@ -196,7 +210,7 @@ async function viewLogin() {
     try {
       const r = await busy($('#ab'), () => call(mode, { username: f.username.value, password: f.password.value, name: f.name.value, code: f.code ? f.code.value : '' }));
       if (r.pending) { setMode('login'); return modal(`<h2>สมัครเรียบร้อย</h2><p style="color:var(--muted)">${esc(r.message)}</p><div class="modal-foot"><button class="btn primary" data-close="">ตกลง</button></div>`); }
-      token.set(r.token); S.user = r.user; location.hash = '#/'; route();
+      token.set(r.token); S.user = r.user; cache.set('user', r.user); location.hash = '#/'; route();
     } catch (x) { err.textContent = x.message; }
   };
 }
@@ -222,17 +236,34 @@ async function initGoogle(clientId, onCred) {
 }
 
 /* ───── หน้าแรก ───── */
+const onHome = () => /^#?\/?$/.test(location.hash);
 async function viewHome() {
   document.title = 'ชุดข้อสอบของฉัน — ตรวจไว';
-  app.innerHTML = `${topbar()}<main id="main" class="wrap"><div class="boot"><span class="spinner"></span> กำลังโหลดชุดข้อสอบ…</div></main>`;
+  S.exam = null;
+  const key = 'home_' + S.user.id, cached = cache.get(key);
+  if (cached) renderHome(cached, true);
+  else { app.innerHTML = `${topbar()}<main id="main" class="wrap"><div class="boot"><span class="spinner"></span> กำลังโหลดชุดข้อสอบ…</div></main>`; bindTopbar(); }
+  try {
+    const b = S.bootData && Date.now() - S.bootAt < 5000 ? S.bootData : await call('boot');
+    S.bootData = null; S.user = b.user; cache.set('user', b.user);
+    const exams = b.exams.sort((a, b2) => String(b2.updated).localeCompare(String(a.updated)));
+    cache.set(key, exams);
+    if (!onHome()) return;
+    if (!cached || JSON.stringify(cached) !== JSON.stringify(exams)) renderHome(exams);
+    else { const s = $('#homeSync'); if (s) s.remove(); }
+  } catch (e) {
+    if (e.auth || !cached) { handle(e); if (!cached && onHome()) $('#main').innerHTML = `<div class="card empty"><h3>โหลดข้อมูลไม่สำเร็จ</h3><p>${esc(e.message)}</p><button class="btn" onclick="location.reload()">ลองใหม่</button></div>`; return; }
+    const s = $('#homeSync'); if (s) s.textContent = 'ออฟไลน์ — แสดงข้อมูลล่าสุดที่จำไว้';
+  }
+}
+function renderHome(exams, stale) {
+  app.innerHTML = `${topbar()}<main id="main" class="wrap"></main>`;
   bindTopbar();
-  let exams = [];
-  try { exams = (await call('listExams')).exams.sort((a, b) => String(b.updated).localeCompare(String(a.updated))); }
-  catch (e) { handle(e); $('#main').innerHTML = `<div class="card empty"><h3>โหลดข้อมูลไม่สำเร็จ</h3><p>${esc(e.message)}</p><button class="btn" onclick="location.reload()">ลองใหม่</button></div>`; return; }
   const totalScanned = exams.reduce((s, e) => s + (e.count || 0), 0);
+  const subjects = Array.from(new Set(exams.map((e) => e.subject).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'th'));
   const mini = `<svg width="120" height="64" viewBox="0 0 120 64" aria-hidden="true">${Array.from({ length: 4 }, (_, r) => Array.from({ length: 4 }, (_, c) => `<circle cx="${22 + c * 16}" cy="${12 + r * 13}" r="5" fill="${(r + c * 3) % 4 === 0 ? '#4f46e5' : '#fff'}" stroke="#a5b4fc" stroke-width="1.4"/>`).join('')).join('')}<rect x="88" y="6" width="22" height="4" rx="2" fill="#c7d2fe"/><rect x="88" y="14" width="16" height="4" rx="2" fill="#c7d2fe"/></svg>`;
   $('#main').innerHTML = `
-    <div class="hello"><div><h1>สวัสดี ${esc(S.user.name)} 👋</h1><p>สร้างกระดาษคำตอบ พิมพ์ แล้วตรวจด้วยกล้องได้ในไม่กี่นาที</p></div>
+    <div class="hello"><div><h1>สวัสดี ${esc(S.user.name)} 👋</h1><p>สร้างกระดาษคำตอบ พิมพ์ แล้วตรวจด้วยกล้องได้ในไม่กี่นาที${stale ? ' <span class="sync-pill" id="homeSync"><span class="spinner"></span> กำลังอัปเดต</span>' : ''}</p></div>
       <button class="btn primary" id="new">${I.plus} สร้างกระดาษคำตอบ</button></div>
     <div class="stats">
       <div class="card stat"><b>${exams.length}</b><span>ชุดข้อสอบ</span></div>
@@ -243,7 +274,6 @@ async function viewHome() {
       ${exams.length > 3 ? '<input class="in" id="q" type="search" placeholder="ค้นหาชื่อชุด/วิชา/ห้อง" style="max-width:260px" aria-label="ค้นหาชุดข้อสอบ">' : ''}</div>
     ${subjects.length > 1 ? `<div class="room-bar" id="subj" role="group" aria-label="กรองตามวิชา"><span class="hint">วิชา:</span><button class="chip-btn" data-s="" aria-pressed="true">ทั้งหมด</button>${subjects.map((x) => `<button class="chip-btn" data-s="${esc(x)}" aria-pressed="false">${esc(x)}</button>`).join('')}</div>` : ''}
     <div id="list"></div>`;
-  const subjects = Array.from(new Set(exams.map((e) => e.subject).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'th'));
   let subj = '';
   const draw = (q = ($('#q') && $('#q').value) || '') => {
     const list = exams.filter((e) => (!subj || e.subject === subj) && (!q || (e.title + ' ' + e.subject + ' ' + (e.level || '') + ' ' + (e.rooms || []).join(' ')).toLowerCase().includes(q.toLowerCase())));
@@ -413,11 +443,13 @@ function createDialog() {
 const TABS = [['design', 'ออกแบบ', 'ออกแบบกระดาษ'], ['key', 'เฉลย', 'เฉลย'], ['print', 'พิมพ์', 'พิมพ์'], ['scan', 'ตรวจ', 'ตรวจกระดาษ'], ['results', 'คะแนน', 'ผลคะแนน']];
 async function viewExam(id, tab) {
   if (!S.exam || S.exam.id !== id) {
-    app.innerHTML = `${topbar()}<main id="main" class="wrap"><div class="boot"><span class="spinner"></span> กำลังโหลด…</div></main>`; bindTopbar();
-    try {
-      const [e, r] = await Promise.all([call('getExam', { id }), call('listResults', { examId: id })]);
-      S.exam = normalize(e.exam); S.results = r.results; S.keySet = 0; S.owner = e.owner || null;
-    } catch (x) { handle(x); $('#main').innerHTML = `<div class="card empty"><h3>เปิดชุดข้อสอบไม่ได้</h3><p>${esc(x.message)}</p><a class="btn" href="#/">กลับหน้าแรก</a></div>`; return; }
+    const cached = cache.get('ex_' + id);
+    if (cached && cached.exam) { applyExam(cached, true); refreshExam(id); }
+    else {
+      app.innerHTML = `${topbar()}<main id="main" class="wrap"><div class="boot"><span class="spinner"></span> กำลังโหลด…</div></main>`; bindTopbar();
+      try { applyExam(await call('openExam', { id })); }
+      catch (x) { handle(x); $('#main').innerHTML = `<div class="card empty"><h3>เปิดชุดข้อสอบไม่ได้</h3><p>${esc(x.message)}</p><a class="btn" href="#/">กลับหน้าแรก</a></div>`; return; }
+    }
   }
   S.tab = TABS.some((t) => t[0] === tab) ? tab : 'design';
   const ex = S.exam;
@@ -436,6 +468,22 @@ async function viewExam(id, tab) {
     { onOpen: (m, close) => { $('#rf', m).onsubmit = (e) => { e.preventDefault(); const v = e.target.t.value.trim(); if (!v) return; ex.title = v; $('#et').textContent = v; document.title = `${v} — ตรวจไว`; save(); close(); }; } });
   ({ design: paneDesign, key: paneKey, print: panePrint, scan: paneScan, results: paneResults })[S.tab]();
 }
+function applyExam(o, fromCache) {
+  S.exam = normalize(o.exam); S.results = o.results || []; S.owner = o.owner || null; S.keySet = 0; S.editSeq = 0;
+  if (!fromCache) cacheExam();
+}
+// โหลดข้อมูลล่าสุดเบื้องหลัง แล้วอัปเดตหน้าถ้ามีการเปลี่ยนแปลง (ไม่รบกวนเมื่อกำลังแก้ไข/สแกนอยู่)
+async function refreshExam(id) {
+  const seq = S.editSeq;
+  let o;
+  try { o = await call('openExam', { id }); } catch (e) { if (e.auth) handle(e); else if (S.exam && S.exam.id === id) toast('ออฟไลน์ — แสดงข้อมูลล่าสุดที่จำไว้', 'bad'); return; }
+  if (!S.exam || S.exam.id !== id || S.editSeq !== seq) return;
+  const same = o.exam.updated === S.exam.updated && JSON.stringify(o.results) === JSON.stringify(S.results);
+  if (same) return;
+  const busy = cam || $('.modal-bg') || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
+  applyExam(o);
+  if (!busy) viewExam(id, S.tab); else toast('มีข้อมูลใหม่จากเซิร์ฟเวอร์ — จะแสดงเมื่อเปลี่ยนแท็บ', '');
+}
 function normalize(ex) {
   const d = newExam();
   const hadLayout = !!ex.mcLayout;
@@ -453,7 +501,8 @@ function save(now) {
   clearTimeout(saveT);
   return new Promise((res) => { saveT = setTimeout(async () => {
     await saving;
-    saving = call('saveExam', { exam: S.exam }).then((r) => { S.exam.updated = r.updated; const s = $('#ss'); if (s) s.textContent = 'บันทึกแล้ว ' + new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }); })
+    S.editSeq = (S.editSeq || 0) + 1;
+    saving = call('saveExam', { exam: S.exam }).then((r) => { S.exam.updated = r.updated; cacheExam(); const s = $('#ss'); if (s) s.textContent = 'บันทึกแล้ว ' + new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }); })
       .catch((e) => { handle(e); const s = $('#ss'); if (s) s.innerHTML = '<span style="color:var(--bad)">บันทึกไม่สำเร็จ</span>'; });
     await saving; res();
   }, now ? 0 : 700); });
@@ -818,6 +867,7 @@ async function saveResult(res) {
   const r = await call('saveResults', { examId: S.exam.id, rows: [row], ...sheetExtras([row]) });
   noteSheet(r);
   for (const x of r.results) { const i = S.results.findIndex((y) => y.id === x.id); if (i >= 0) S.results[i] = x; else S.results.push(x); }
+  S.editSeq = (S.editSeq || 0) + 1; cacheExam();
   return r.results[0];
 }
 
@@ -833,6 +883,7 @@ function scanCamera() {
         <label class="switch"><input type="checkbox" id="auto" ${S.autoSave !== false ? 'checked' : ''}> บันทึกอัตโนมัติเมื่ออ่านได้ครบ</label>
         <p class="hint" style="margin:0">เมื่อบันทึกแล้วให้เปลี่ยนกระดาษแผ่นถัดไปได้เลย · ถ้าอ่านเลขประจำตัวไม่ครบหรือฝนหลายข้อ ระบบจะให้ตรวจทานก่อน</p>
       </div>
+      <div class="card pad" id="unsaved" hidden style="border-color:#f5c2c2;background:var(--bad-50)"></div>
       <div class="card last-card" id="last"><p class="hint" style="margin:0">ผลการตรวจล่าสุดจะแสดงที่นี่</p></div>
       <div class="card pad"><div class="row" style="justify-content:space-between"><b>ตรวจแล้วในชุดนี้</b><span class="badge pri" id="cnt">${S.results.length} แผ่น</span></div>
         <a href="#/exam/${ex.id}/results" class="btn sm" style="margin-top:10px">ดูผลคะแนน</a></div>
@@ -867,8 +918,8 @@ function camBanner(res, state) {
   const b = $('#cband'); if (!b) return;
   const sm = resultSummary(res), sc = hasKey() ? `${sm.score}<small>/${sm.total}</small>` : '—';
   const icon = state === 'saved' ? '✓' : state === 'review' ? '!' : '•';
-  b.className = 'cam-band ' + (state === 'saved' ? 'ok' : state === 'review' ? 'warn' : '');
-  b.innerHTML = `<span class="ic">${icon}</span><span class="sc">${sc}</span><span class="who"><b>${esc(res.sid || 'ไม่มีเลขประจำตัว')}</b>${sm.name ? ' · ' + esc(sm.name) : ''}${clsOf(res.sid) ? ' · ' + esc(clsOf(res.sid)) : ''}<br><small>${state === 'saved' ? 'บันทึกแล้ว' : state === 'review' ? 'ต้องตรวจทาน' : 'อ่านแล้ว'} · ถูก ${sm.right} ข้อ${res.flags && res.flags.multi ? ' · ฝนซ้ำ ' + res.flags.multi : ''}</small></span>`;
+  b.className = 'cam-band ' + (state === 'saved' ? 'ok' : state === 'review' ? 'warn' : ''); b.dataset.sid = String(res.sid);
+  b.innerHTML = `<span class="ic">${icon}</span><span class="sc">${sc}</span><span class="who"><b>${esc(res.sid || 'ไม่มีเลขประจำตัว')}</b>${sm.name ? ' · ' + esc(sm.name) : ''}${clsOf(res.sid) ? ' · ' + esc(clsOf(res.sid)) : ''}<br><small>${state === 'saved' ? 'บันทึกแล้ว' : state === 'review' ? 'ต้องตรวจทาน' : 'อ่านแล้ว · กำลังบันทึก'} · ถูก ${sm.right} ข้อ${res.flags && res.flags.multi ? ' · ฝนซ้ำ ' + res.flags.multi : ''}</small></span>`;
   b.hidden = false;
   clearTimeout(b._t); b._t = setTimeout(() => { b.hidden = true; }, 4000);
 }
@@ -900,7 +951,7 @@ async function startCamera() {
         const res = analyze(v, S.exam);
         if (res.ok) {
           const dup = res.sid === me.lastSid && Date.now() - me.lastAt < 8000;
-          if (!dup) { me.lastSid = res.sid; me.lastAt = Date.now(); freezeMarks(v, res); tx.textContent = 'อ่านแล้ว — กำลังบันทึก…'; await onCamResult(res, v); me.pause = Date.now() + 2600; tx.textContent = 'เปลี่ยนแผ่นถัดไปได้เลย'; }
+          if (!dup) { me.lastSid = res.sid; me.lastAt = Date.now(); freezeMarks(v, res); tx.textContent = 'อ่านแล้ว'; await onCamResult(res, v); me.pause = Date.now() + 2000; tx.textContent = 'เปลี่ยนแผ่นถัดไปได้เลย'; }
           else { tx.textContent = 'ตรวจแผ่นนี้แล้ว — เปลี่ยนแผ่นถัดไป'; me.pause = Date.now() + 1200; }
         }
       }
@@ -920,8 +971,7 @@ async function onCamResult(res, v) {
   beep(needReview || res.flags.multi ? 'warn' : 'ok');
   camBanner(res, needReview ? 'review' : 'read');
   if (S.autoSave !== false && !needReview) {
-    try { await saveResult(res); showLast(res, shot, true); camBanner(res, 'saved'); }
-    catch (e) { handle(e); showLast(res, shot, false); }
+    queueSave(res, shot); // ไม่ต้องรอเซิร์ฟเวอร์ สแกนแผ่นถัดไปได้เลย
   } else {
     if (cam) cam.pause = Date.now() + 1e9;
     const saved = await review(res, shot);
@@ -930,6 +980,23 @@ async function onCamResult(res, v) {
   }
   const c = $('#cnt'); if (c) c.textContent = S.results.length + ' แผ่น';
 }
+/* ───── คิวบันทึกผลสแกน (ทำงานเบื้องหลัง ลองซ้ำเองเมื่อเน็ตสะดุด) ───── */
+let saveChain = Promise.resolve(), pendingSaves = 0;
+S.unsaved = [];
+function updPending() {
+  const c = $('#cnt'); if (c) c.textContent = S.results.length + ' แผ่น' + (pendingSaves ? ` · กำลังบันทึก ${pendingSaves}` : '');
+  const w = $('#unsaved');
+  if (w) { w.hidden = !S.unsaved.length; w.innerHTML = S.unsaved.length ? `<b>บันทึกไม่สำเร็จ ${S.unsaved.length} แผ่น</b> (เน็ตขัดข้อง) <button class="btn sm" id="retryAll">ลองบันทึกอีกครั้ง</button>` : ''; const b = $('#retryAll'); if (b) b.onclick = () => { const list = S.unsaved.splice(0); list.forEach((x) => queueSave(x.res, x.shot)); updPending(); }; }
+}
+function queueSave(res, shot) {
+  pendingSaves++; updPending();
+  saveChain = saveChain.then(async () => {
+    try { await saveResult(res); showLast(res, shot, true); if ($('#cband') && $('#cband').dataset.sid === String(res.sid)) camBanner(res, 'saved'); }
+    catch (e) { if (e.auth) handle(e); S.unsaved.push({ res, shot }); showLast(res, shot, false); toast(`บันทึก ${res.sid || ''} ไม่สำเร็จ: ${e.message}`, 'bad'); }
+    finally { pendingSaves--; updPending(); }
+  });
+}
+window.addEventListener('beforeunload', (e) => { if (pendingSaves || (S.unsaved && S.unsaved.length)) { e.preventDefault(); e.returnValue = ''; } });
 function showLast(res, shot, saved) {
   const el = $('#last'); if (!el) return;
   const sm = resultSummary(res);
@@ -1101,6 +1168,7 @@ function drawQueue() {
 
 /* ── 5) คะแนน ── */
 function paneResults() {
+  cacheExam();
   const ex = S.exam, L = labelsOf(ex);
   S.sort = S.sort || { k: 'sid', d: 1 };
   const WR = ex.written && ex.written.on && ex.written.items.length;
