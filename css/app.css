@@ -286,3 +286,9 @@ table.t td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .admin-exam:hover { border-color: var(--primary-100); background: var(--primary-50); }
 .temp-pw { font: 600 28px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; text-align: center; padding: 16px; border: 1.5px dashed var(--line-2); border-radius: 12px; background: var(--surface-2); user-select: all; }
 .hello h1 svg { color: var(--primary); }
+
+/* ปุ่ม Google */
+.gsi-wrap { margin-top: 22px; }
+.gbtn { min-height: 44px; display: flex; justify-content: center; }
+.or { display: flex; align-items: center; gap: 12px; color: var(--soft); font-size: 13px; margin: 18px 0 -8px; }
+.or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--line); }

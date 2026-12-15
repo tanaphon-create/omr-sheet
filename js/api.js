@@ -39,13 +39,13 @@ async function mock(p) {
   const me = () => { const u = D.users.find((x) => x.id === D.sess[p.token]); if (!u) fail('กรุณาเข้าสู่ระบบใหม่', { auth: true }); return u; };
   const admin = () => { const u = me(); if (!isAdmin(u)) fail('เฉพาะผู้ดูแลระบบ'); return u; };
   const own = (id) => { const u = me(), e = D.exams.find((x) => x.id === id && (x.owner === u.id || isAdmin(u))); if (!e) fail('ไม่พบชุดข้อสอบนี้'); return e; };
-  const user = (u) => ({ id: u.id, username: u.username, name: u.name, admin: isAdmin(u) });
+  const user = (u) => ({ id: u.id, username: u.username, name: u.name, admin: isAdmin(u), hasPassword: !!u.h });
   const summaries = (ownerId) => D.exams.filter((e) => e.owner === ownerId).map((e) => ({ id: e.id, updated: e.updated, created: e.created,
     title: e.data.title, n: e.data.n, subject: ((e.data.header.fields || []).find((f) => f.l === 'วิชา') || {}).v || '',
     count: D.results.filter((r) => r.examId === e.id).length }));
   const uname = String(p.username || '').trim().toLowerCase();
   switch (p.a) {
-    case 'config': return { ok: true, needCode: D.reg.mode === 'code', closed: D.reg.mode === 'closed', demo: true };
+    case 'config': return { ok: true, needCode: D.reg.mode === 'code', closed: D.reg.mode === 'closed', demo: true, googleClientId: '' };
     case 'register': {
       const adm = ADMINS.includes(uname);
       if (!adm && D.reg.mode === 'closed') fail('ปิดรับสมัครชั่วคราว — ติดต่อผู้ดูแลระบบ');

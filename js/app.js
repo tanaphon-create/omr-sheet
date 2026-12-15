@@ -1,7 +1,7 @@
 // ตรวจไว — แอปหลัก
-import { call, isDemo, token } from './api.js?v=3';
-import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=3';
-import { analyze, drawOverlay, grayOf, locate } from './omr.js?v=3';
+import { call, isDemo, token } from './api.js?v=4';
+import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=4';
+import { analyze, drawOverlay, grayOf, locate } from './omr.js?v=4';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -83,15 +83,15 @@ function bindTopbar() {
   const b = $('#um'), p = $('#ump');
   b.onclick = (e) => { e.stopPropagation(); const o = p.classList.toggle('open'); b.setAttribute('aria-expanded', o); };
   if ($('#m-admin')) $('#m-admin').onclick = () => (location.hash = '#/admin');
-  $('#m-out').onclick = async () => { try { await call('logout'); } catch {} token.set(''); S.user = null; location.hash = '#/login'; };
-  $('#m-pw').onclick = () => modal(`<h2>เปลี่ยนรหัสผ่าน</h2><form id="pwf" class="stack" style="margin-top:14px">
-      <label class="f">รหัสผ่านเดิม<input class="in" type="password" name="old" required autocomplete="current-password"></label>
+  $('#m-out').onclick = async () => { try { await call('logout'); } catch {} token.set(''); S.user = null; try { window.google && google.accounts.id.disableAutoSelect(); } catch {} location.hash = '#/login'; };
+  $('#m-pw').onclick = () => modal(`<h2>${S.user.hasPassword === false ? 'ตั้งรหัสผ่านสำรอง' : 'เปลี่ยนรหัสผ่าน'}</h2>${S.user.hasPassword === false ? '<p class="hint" style="margin:4px 0 0">บัญชีนี้เข้าด้วย Google — ตั้งรหัสผ่านไว้ใช้เข้าด้วยอีเมล + รหัสผ่านได้ด้วย (ไม่บังคับ)</p>' : ''}<form id="pwf" class="stack" style="margin-top:14px">
+      ${S.user.hasPassword === false ? '<input type="hidden" name="old" value="">' : '<label class="f">รหัสผ่านเดิม<input class="in" type="password" name="old" required autocomplete="current-password"></label>'}
       <label class="f">รหัสผ่านใหม่ (อย่างน้อย 6 ตัว)<input class="in" type="password" name="pw" required minlength="6" autocomplete="new-password"></label>
       <div class="err" id="pwe"></div>
       <div class="modal-foot" style="margin:0"><button type="button" class="btn" data-close="">ยกเลิก</button><button class="btn primary">บันทึก</button></div></form>`,
     { onOpen: (m, close) => { $('#pwf', m).onsubmit = async (e) => {
       e.preventDefault(); const f = e.target;
-      try { const r = await busy(f.querySelector('.primary'), () => call('password', { old: f.old.value, password: f.pw.value })); if (r.token) token.set(r.token); toast('เปลี่ยนรหัสผ่านแล้ว', 'ok'); close(); }
+      try { const r = await busy(f.querySelector('.primary'), () => call('password', { old: f.old.value, password: f.pw.value })); if (r.token) token.set(r.token); if (r.user) S.user = r.user; toast('บันทึกรหัสผ่านแล้ว', 'ok'); close(); }
       catch (err) { $('#pwe', m).textContent = err.message; }
     }; } });
 }
@@ -131,12 +131,15 @@ async function viewLogin() {
           <div><i>③</i>ดูคะแนน สถิติ วิเคราะห์รายข้อ ส่งออก Excel</div>
         </div>
       </div>
-      <small style="opacity:.6">ภาพกระดาษคำตอบประมวลผลในเครื่องของคุณ ไม่ถูกอัปโหลด</small>
+      <small style="opacity:.7">ภาพกระดาษคำตอบประมวลผลในเครื่องของคุณ ไม่ถูกอัปโหลด · <a href="privacy.html" style="color:#fff">นโยบายความเป็นส่วนตัว</a></small>
       ${bubbles}
     </section>
     <section class="auth-form"><div class="auth-card">
       ${isDemo() ? '<p class="badge demo" style="margin-bottom:14px">โหมดทดลอง — ข้อมูลเก็บในเบราว์เซอร์นี้เท่านั้น</p>' : ''}
       <h2 id="ah">เข้าสู่ระบบ</h2><p id="as" style="color:var(--muted);margin:0">เข้าสู่ระบบเพื่อดูชุดข้อสอบและผลคะแนนของคุณ</p>
+      ${cfg.googleClientId ? `<div class="gsi-wrap"><div id="gbtn" class="gbtn" aria-label="เข้าสู่ระบบด้วย Google"></div>
+        <p class="hint" id="gnote" style="margin:6px 0 0;text-align:center">ใช้ได้ทุกบัญชี Google · ครั้งแรกระบบสร้างบัญชีให้อัตโนมัติ</p></div>
+        <div class="or"><span>หรือใช้ชื่อผู้ใช้และรหัสผ่าน</span></div>` : ''}
       <form id="af" novalidate>
         <label class="f" data-r hidden>ชื่อที่แสดง<input class="in" name="name" autocomplete="name" placeholder="เช่น ครูสมชาย ใจดี"></label>
         <label class="f">ชื่อผู้ใช้ หรืออีเมล<input class="in" name="username" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="a-z 0-9 หรือ name@example.com"></label>
@@ -162,6 +165,19 @@ async function viewLogin() {
     $('#ae').textContent = '';
   };
   setMode('login');
+  if (cfg.googleClientId) initGoogle(cfg.googleClientId, async (cred) => {
+    const err = $('#ae'); err.textContent = ''; const gn = $('#gnote'), gt = gn && gn.textContent;
+    if (gn) gn.innerHTML = '<span class="spinner" style="width:12px;height:12px"></span> กำลังเข้าสู่ระบบด้วย Google…';
+    try {
+      const r = await busy(null, () => call('google', { credential: cred, code: f.code ? f.code.value : '' }));
+      token.set(r.token); S.user = r.user; if (r.created) toast('สร้างบัญชีด้วย Google แล้ว ยินดีต้อนรับ', 'ok');
+      location.hash = '#/'; route();
+    } catch (x) {
+      if (gn) gn.textContent = gt;
+      err.textContent = x.message;
+      if (/รหัสสมัคร/.test(x.message) && f.code) { setMode('register'); err.textContent = x.message; f.code.focus(); }
+    }
+  });
   f.onsubmit = async (e) => {
     e.preventDefault();
     const err = $('#ae'); err.textContent = '';
@@ -179,6 +195,26 @@ async function viewLogin() {
       token.set(r.token); S.user = r.user; location.hash = '#/'; route();
     } catch (x) { err.textContent = x.message; }
   };
+}
+
+/* ───── เข้าสู่ระบบด้วย Google (Google Identity Services) ───── */
+let gsiLoading = null;
+function loadGsi() {
+  if (window.google && google.accounts && google.accounts.id) return Promise.resolve();
+  return (gsiLoading ||= new Promise((res, rej) => {
+    const sc = document.createElement('script'); sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true;
+    sc.onload = res; sc.onerror = () => { gsiLoading = null; rej(new Error('โหลดปุ่ม Google ไม่ได้')); };
+    document.head.append(sc);
+  }));
+}
+async function initGoogle(clientId, onCred) {
+  const el = $('#gbtn'); if (!el) return;
+  try {
+    await loadGsi();
+    google.accounts.id.initialize({ client_id: clientId, callback: (r) => onCred(r.credential), ux_mode: 'popup', auto_select: false, cancel_on_tap_outside: true, context: 'signin' });
+    const w = Math.min(400, Math.max(220, el.clientWidth || 320));
+    google.accounts.id.renderButton(el, { type: 'standard', theme: 'outline', size: 'large', text: 'signin_with', shape: 'pill', logo_alignment: 'center', locale: 'th', width: w });
+  } catch (e) { const n = $('#gnote'); if (n) n.textContent = e.message + ' — ใช้ชื่อผู้ใช้และรหัสผ่านแทน'; }
 }
 
 /* ───── หน้าแรก ───── */
@@ -283,7 +319,7 @@ async function viewAdmin() {
   const draw = () => {
     const q = ($('#uq').value || '').toLowerCase();
     const list = users.filter((u) => !q || (u.name + ' ' + u.username).toLowerCase().includes(q));
-    $('#ut').innerHTML = list.map((u) => `<tr data-u="${esc(u.id)}"><td><b>${esc(u.name)}</b> ${u.admin ? '<span class="badge pri">แอดมิน</span>' : ''}${u.id === S.user.id ? ' <span class="badge">คุณ</span>' : ''}</td>
+    $('#ut').innerHTML = list.map((u) => `<tr data-u="${esc(u.id)}"><td><b>${esc(u.name)}</b> ${u.admin ? '<span class="badge pri">แอดมิน</span>' : ''}${u.hasPassword === false ? ' <span class="badge">Google</span>' : ''}${u.id === S.user.id ? ' <span class="badge">คุณ</span>' : ''}</td>
       <td>${esc(u.username)}</td><td>${fmtDate(u.created)}</td><td class="num">${u.exams}</td><td class="num">${u.results}</td>
       <td style="text-align:right;white-space:nowrap"><button class="btn sm" data-ex="${esc(u.id)}" ${u.exams ? '' : 'disabled'}>ดูชุดข้อสอบ</button>
         <button class="btn ghost sm icon" data-pw="${esc(u.id)}" title="รีเซ็ตรหัสผ่าน" aria-label="รีเซ็ตรหัสผ่าน ${esc(u.username)}">${I.key}</button>

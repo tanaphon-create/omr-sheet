@@ -92,9 +92,12 @@ function auth(p) {
 }
 // ผู้ดูแลระบบ (เข้าสู่ระบบด้วยอีเมลนี้เป็นชื่อผู้ใช้) — เพิ่มได้ที่ Script property ADMIN_EMAILS (คั่นด้วยจุลภาค)
 const ADMINS = ['tanaphon@wangchan.ac.th'];
+// OAuth Client ID (เว็บ) สำหรับปุ่ม "เข้าสู่ระบบด้วย Google" — ตั้งใน Script property GOOGLE_CLIENT_ID หรือใส่ตรงนี้
+const GOOGLE_CLIENT_ID_DEFAULT = '812512736977-fsoaf8vedlrq1ke7mp7nnegj71qfj8fr.apps.googleusercontent.com';
+const googleClientId = () => P.getProperty('GOOGLE_CLIENT_ID') || GOOGLE_CLIENT_ID_DEFAULT;
 function adminList() { return ADMINS.concat(String(P.getProperty('ADMIN_EMAILS') || '').split(',')).map((s) => s.trim().toLowerCase()).filter(Boolean); }
 const isAdmin = (u) => !!u && adminList().indexOf(String(u.username).toLowerCase()) >= 0;
-const pub = (u) => ({ id: u.id, username: u.username, name: u.name, admin: isAdmin(u) });
+const pub = (u) => ({ id: u.id, username: u.username, name: u.name, admin: isAdmin(u), hasPassword: !!u.hash });
 const USER_RE = /^([a-z0-9._-]{3,30}|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})$/;
 function regMode() { const m = P.getProperty('REG_MODE'); return m === 'code' || m === 'closed' ? m : (P.getProperty('REG_CODE') ? 'code' : 'open'); }
 function requireAdmin(p) { const u = auth(p); if (!isAdmin(u)) fail('เฉพาะผู้ดูแลระบบ'); return u; }
@@ -115,7 +118,7 @@ function examSummaries(ownerId) {
 }
 
 /* ───── คำสั่ง ───── */
-const WRITES = ['register', 'password', 'saveExam', 'deleteExam', 'saveResults', 'deleteResults', 'adminResetPassword', 'adminDeleteUser', 'adminSetReg'];
+const WRITES = ['google', 'register', 'password', 'saveExam', 'deleteExam', 'saveResults', 'deleteResults', 'adminResetPassword', 'adminDeleteUser', 'adminSetReg'];
 function route(p) {
   const lock = LockService.getScriptLock(), w = WRITES.indexOf(p.a) >= 0;
   if (w) lock.waitLock(20000);
@@ -125,7 +128,25 @@ function route(p) {
 function run(p) {
   const uname = String(p.username || '').trim().toLowerCase();
   switch (p.a) {
-    case 'config': { const m = regMode(); return { ok: true, needCode: m === 'code', closed: m === 'closed' }; }
+    case 'config': { const m = regMode(); return { ok: true, needCode: m === 'code', closed: m === 'closed', googleClientId: googleClientId() }; }
+    case 'google': {
+      const cid = googleClientId();
+      if (!cid) fail('ยังไม่ได้เปิดใช้การเข้าสู่ระบบด้วย Google');
+      const res = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(String(p.credential || '')), { muteHttpExceptions: true });
+      if (res.getResponseCode() !== 200) fail('ยืนยันบัญชี Google ไม่สำเร็จ ลองใหม่อีกครั้ง');
+      const t = JSON.parse(res.getContentText());
+      if (t.aud !== cid || ['accounts.google.com', 'https://accounts.google.com'].indexOf(t.iss) < 0 || String(t.email_verified) !== 'true' || +t.exp * 1000 < Date.now()) fail('ยืนยันบัญชี Google ไม่สำเร็จ');
+      const email = String(t.email || '').toLowerCase();
+      let u = rows('users').find((x) => x.username === email), created = false;
+      if (!u) {
+        const m = regMode(), adminReg = adminList().indexOf(email) >= 0;
+        if (!adminReg && m === 'closed') fail('ปิดรับสมัครชั่วคราว — ติดต่อผู้ดูแลระบบ');
+        if (!adminReg && m === 'code' && String(p.code || '').trim() !== String(P.getProperty('REG_CODE') || '')) fail('ผู้ใช้ใหม่ต้องใส่รหัสสมัครใช้งานก่อนกดปุ่ม Google', false);
+        u = { id: uid(), username: email, name: String(t.name || email.split('@')[0]).slice(0, 60), salt: uid() + uid(), hash: '', created: now() };
+        put('users', u); created = true;
+      }
+      return { ok: true, token: makeToken(u), user: pub(u), created };
+    }
     case 'register': {
       const m = regMode(), adminReg = adminList().indexOf(uname) >= 0;
       if (!adminReg && m === 'closed') fail('ปิดรับสมัครชั่วคราว — ติดต่อผู้ดูแลระบบ');
@@ -140,6 +161,7 @@ function run(p) {
     }
     case 'login': {
       const u = rows('users').find((x) => x.username === uname);
+      if (u && !u.hash) fail('บัญชีนี้เข้าสู่ระบบด้วยปุ่ม “เข้าสู่ระบบด้วย Google”');
       if (!u || pwHash(u.salt, p.password) !== u.hash) { Utilities.sleep(300); fail('ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง'); }
       return { ok: true, token: makeToken(u), user: pub(u) };
     }
@@ -147,11 +169,11 @@ function run(p) {
     case 'logout': return { ok: true };
     case 'password': {
       const u = auth(p);
-      if (pwHash(u.salt, p.old) !== u.hash) fail('รหัสผ่านเดิมไม่ถูกต้อง');
+      if (u.hash && pwHash(u.salt, p.old) !== u.hash) fail('รหัสผ่านเดิมไม่ถูกต้อง');
       if (String(p.password || '').length < 6) fail('รหัสผ่านใหม่อย่างน้อย 6 ตัว');
       u.salt = uid() + uid(); u.hash = pwHash(u.salt, p.password);
       put('users', u, u._row);
-      return { ok: true, token: makeToken(u) };
+      return { ok: true, token: makeToken(u), user: pub(u) };
     }
     case 'listExams': return { ok: true, exams: examSummaries(auth(p).id) };
     case 'getExam': {
