@@ -288,7 +288,7 @@ function run(p) {
     }
 
     /* ── Google Sheet ของชุดข้อสอบ ── */
-    case 'sheetInfo': { auth(p); return { ok: true, serviceEmail: Session.getEffectiveUser().getEmail() }; }
+    case 'sheetInfo': { auth(p); return { ok: true, serviceEmail: serviceEmail() }; }
     case 'sheetLink': {
       const u = auth(p), e = examFor(u, p.examId), d = JSON.parse(e.data);
       const ownerU = rows('users').find((x) => x.id === e.owner) || u;
@@ -297,14 +297,14 @@ function run(p) {
       const sid = (url.match(/\/spreadsheets\/d\/([\w-]{20,})/) || [])[1];
       const fid = (url.match(/\/folders\/([\w-]{20,})/) || url.match(/[?&]id=([\w-]{20,})/) || [])[1];
       if (sid) {
-        try { ss = SpreadsheetApp.openById(sid); } catch (x) { fail('เปิดชีตนี้ไม่ได้ — แชร์ชีตให้ ' + Session.getEffectiveUser().getEmail() + ' เป็น “ผู้แก้ไข” ก่อน'); }
+        try { ss = SpreadsheetApp.openById(sid); } catch (x) { fail('เปิดชีตนี้ไม่ได้ — แชร์ชีตให้ ' + serviceEmail() + ' เป็น “ผู้แก้ไข” ก่อน'); }
       } else {
         ss = SpreadsheetApp.create('ตรวจไว — ' + String(d.title || 'คะแนน').slice(0, 80));
         const file = DriveApp.getFileById(ss.getId());
         if (fid) {
           let folder;
-          try { folder = DriveApp.getFolderById(fid); folder.getName(); } catch (x) { file.setTrashed(true); fail('เปิดโฟลเดอร์นี้ไม่ได้ — แชร์โฟลเดอร์ให้ ' + Session.getEffectiveUser().getEmail() + ' เป็น “ผู้แก้ไข” ก่อน'); }
-          try { file.moveTo(folder); } catch (x) { file.setTrashed(true); fail('สร้างชีตในโฟลเดอร์นี้ไม่ได้ — ต้องให้สิทธิ์ “ผู้แก้ไข” กับ ' + Session.getEffectiveUser().getEmail()); }
+          try { folder = DriveApp.getFolderById(fid); folder.getName(); } catch (x) { file.setTrashed(true); fail('เปิดโฟลเดอร์นี้ไม่ได้ — แชร์โฟลเดอร์ให้ ' + serviceEmail() + ' เป็น “ผู้แก้ไข” ก่อน'); }
+          try { file.moveTo(folder); } catch (x) { file.setTrashed(true); fail('สร้างชีตในโฟลเดอร์นี้ไม่ได้ — ต้องให้สิทธิ์ “ผู้แก้ไข” กับ ' + serviceEmail()); }
         } else if (url) fail('ลิงก์ไม่ถูกต้อง — ใช้ลิงก์โฟลเดอร์ Google Drive หรือลิงก์ Google Sheet');
         const em = String(ownerU.username || '');
         if (/@/.test(em)) { try { file.addEditor(em); } catch (x) { note = 'สร้างชีตแล้ว แต่แชร์ให้ ' + em + ' ไม่ได้ (อาจติดนโยบายโดเมน) — เปิดผ่านโฟลเดอร์ของคุณ หรือให้ผู้ดูแลแชร์ให้'; } }
@@ -351,6 +351,11 @@ function run(p) {
   fail('ไม่รู้จักคำสั่ง');
 }
 /* ───── เขียน Google Sheet ของครู ───── */
+// อีเมลบัญชีระบบ (เจ้าของสคริปต์) ที่ครูต้องแชร์โฟลเดอร์/ชีตให้
+function serviceEmail() {
+  try { const e = Session.getEffectiveUser().getEmail(); if (e) return e; } catch (x) {}
+  return P.getProperty('SERVICE_EMAIL') || ADMINS[0];
+}
 // แท็บ "คะแนน": A เลขที่ · B เลขประจำตัว · C ชื่อ-สกุล · D… คะแนน (หัวตารางส่งมาจากหน้าเว็บ)
 function scoreTab(ss) {
   let sh = ss.getSheetByName('คะแนน');
@@ -415,6 +420,8 @@ function clean(r) {
 // เรียกครั้งเดียวในตัวแก้ไข (เลือกฟังก์ชันนี้ → เรียกใช้) เพื่ออนุญาตสิทธิ์ "เชื่อมต่อบริการภายนอก" ที่ใช้ตรวจบัตร Google
 function authorizeGoogleSignIn() { // ใช้ซ้ำเมื่อระบบต้องการสิทธิ์เพิ่ม (Google, Drive)
   UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=test', { muteHttpExceptions: true });
+  Session.getEffectiveUser().getEmail();
+  const f = DriveApp.createFile('ตรวจไว-ทดสอบสิทธิ์.txt', 'ok'); f.setTrashed(true); // สิทธิ์ Drive เต็ม (ย้าย/แชร์/ทิ้งไฟล์)
   DriveApp.getRootFolder().getName(); // สิทธิ์ Drive: สร้าง/ย้ายชีตไปโฟลเดอร์ของครู และแชร์ให้ครู
   return 'ok';
 }
