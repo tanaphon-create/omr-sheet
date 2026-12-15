@@ -19,7 +19,7 @@ function fail(m, auth) { const e = new Error(m); e.auth = !!auth; throw e; }
 
 /* ───── ฐานข้อมูล ───── */
 const TABS = {
-  users: ['id', 'username', 'name', 'salt', 'hash', 'created'],
+  users: ['id', 'username', 'name', 'salt', 'hash', 'created', 'status', 'lastSeen'],
   exams: ['id', 'owner', 'title', 'data', 'created', 'updated'],
   results: ['id', 'examId', 'owner', 'sid', 'name', 'set', 'ans', 'score', 'created', 'updated', 'extra'],
 };
@@ -29,7 +29,7 @@ function db() {
   if (SS) return SS;
   const id = P.getProperty('SHEET_ID');
   if (id) { try { SS = SpreadsheetApp.openById(id); } catch (x) { SS = null; } }
-  if (SS && P.getProperty('DB_READY') === '2') return SS;
+  if (SS && P.getProperty('DB_READY') === '3') return SS;
   if (!SS) { SS = SpreadsheetApp.create('ตรวจไว — ฐานข้อมูล'); P.setProperty('SHEET_ID', SS.getId()); }
   for (const t in TABS) {
     let sh = SS.getSheetByName(t);
@@ -38,11 +38,12 @@ function db() {
       sh.getRange(1, 1, 1, TABS[t].length).setValues([TABS[t]]).setFontWeight('bold');
       sh.setFrozenRows(1);
     }
+    sh.getRange(1, 1, 1, TABS[t].length).setValues([TABS[t]]).setFontWeight('bold'); // เพิ่มคอลัมน์ใหม่ให้ชีตเดิม
     sh.getRange(1, 1, sh.getMaxRows(), TABS[t].length).setNumberFormat('@'); // เก็บเป็นข้อความ (เลข 0 นำหน้าไม่หาย)
   }
   const def = SS.getSheetByName('Sheet1') || SS.getSheetByName('แผ่น1') || SS.getSheetByName('ชีต1');
   if (def && SS.getSheets().length > 1) SS.deleteSheet(def);
-  P.setProperty('DB_READY', '2');
+  P.setProperty('DB_READY', '3');
   return SS;
 }
 function sheet(t) { return db().getSheetByName(t); }
@@ -88,7 +89,19 @@ function auth(p) {
   if (parts.length !== 3 || +parts[1] < Date.now()) fail('กรุณาเข้าสู่ระบบใหม่', true);
   const u = rows('users').find((x) => x.id === parts[0]);
   if (!u || sign(parts[0] + '.' + parts[1] + '.' + u.salt) !== parts[2]) fail('กรุณาเข้าสู่ระบบใหม่', true);
+  checkStatus(u, true);
   return u;
+}
+// สถานะ: '' หรือ active = ใช้งานได้ · pending = รออนุมัติ · suspended = ระงับ
+function checkStatus(u, asAuth) {
+  if (isAdmin(u)) return;
+  if (u.status === 'pending') fail('บัญชีนี้รอผู้ดูแลระบบอนุมัติ — ลองใหม่ภายหลัง', !!asAuth);
+  if (u.status === 'suspended') fail('บัญชีนี้ถูกระงับการใช้งาน — ติดต่อผู้ดูแลระบบ', !!asAuth);
+}
+function touch(u, force) {
+  const last = Date.parse(u.lastSeen || '') || 0;
+  if (!force && Date.now() - last < 30 * 60000) return;
+  u.lastSeen = now(); put('users', u, u._row);
 }
 // ผู้ดูแลระบบ (เข้าสู่ระบบด้วยอีเมลนี้เป็นชื่อผู้ใช้) — เพิ่มได้ที่ Script property ADMIN_EMAILS (คั่นด้วยจุลภาค)
 const ADMINS = ['tanaphon@wangchan.ac.th'];
@@ -99,7 +112,7 @@ function adminList() { return ADMINS.concat(String(P.getProperty('ADMIN_EMAILS')
 const isAdmin = (u) => !!u && adminList().indexOf(String(u.username).toLowerCase()) >= 0;
 const pub = (u) => ({ id: u.id, username: u.username, name: u.name, admin: isAdmin(u), hasPassword: !!u.hash });
 const USER_RE = /^([a-z0-9._-]{3,30}|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})$/;
-function regMode() { const m = P.getProperty('REG_MODE'); return m === 'code' || m === 'closed' ? m : (P.getProperty('REG_CODE') ? 'code' : 'open'); }
+function regMode() { const m = P.getProperty('REG_MODE'); return ['code', 'closed', 'approve'].indexOf(m) >= 0 ? m : (P.getProperty('REG_CODE') ? 'code' : 'open'); }
 function requireAdmin(p) { const u = auth(p); if (!isAdmin(u)) fail('เฉพาะผู้ดูแลระบบ'); return u; }
 // ชุดข้อสอบที่ผู้ใช้นี้เข้าถึงได้ (เจ้าของ หรือ แอดมิน)
 function examFor(u, id) {
@@ -118,7 +131,7 @@ function examSummaries(ownerId) {
 }
 
 /* ───── คำสั่ง ───── */
-const WRITES = ['google', 'register', 'password', 'saveExam', 'deleteExam', 'saveResults', 'deleteResults', 'adminResetPassword', 'adminDeleteUser', 'adminSetReg'];
+const WRITES = ['google', 'register', 'login', 'me', 'adminSetStatus', 'sheetLink', 'sheetUnlink', 'sheetSync', 'password', 'saveExam', 'deleteExam', 'saveResults', 'deleteResults', 'adminResetPassword', 'adminDeleteUser', 'adminSetReg'];
 function route(p) {
   const lock = LockService.getScriptLock(), w = WRITES.indexOf(p.a) >= 0;
   if (w) lock.waitLock(20000);
@@ -128,7 +141,7 @@ function route(p) {
 function run(p) {
   const uname = String(p.username || '').trim().toLowerCase();
   switch (p.a) {
-    case 'config': { const m = regMode(); return { ok: true, needCode: m === 'code', closed: m === 'closed', googleClientId: googleClientId() }; }
+    case 'config': { const m = regMode(); return { ok: true, needCode: m === 'code', closed: m === 'closed', approve: m === 'approve', googleClientId: googleClientId() }; }
     case 'google': {
       const cid = googleClientId();
       if (!cid) fail('ยังไม่ได้เปิดใช้การเข้าสู่ระบบด้วย Google');
@@ -142,9 +155,12 @@ function run(p) {
         const m = regMode(), adminReg = adminList().indexOf(email) >= 0;
         if (!adminReg && m === 'closed') fail('ปิดรับสมัครชั่วคราว — ติดต่อผู้ดูแลระบบ');
         if (!adminReg && m === 'code' && String(p.code || '').trim() !== String(P.getProperty('REG_CODE') || '')) fail('ผู้ใช้ใหม่ต้องใส่รหัสสมัครใช้งานก่อนกดปุ่ม Google', false);
-        u = { id: uid(), username: email, name: String(t.name || email.split('@')[0]).slice(0, 60), salt: uid() + uid(), hash: '', created: now() };
+        u = { id: uid(), username: email, name: String(t.name || email.split('@')[0]).slice(0, 60), salt: uid() + uid(), hash: '', created: now(),
+          status: m === 'approve' && !adminReg ? 'pending' : 'active', lastSeen: now() };
         put('users', u); created = true;
+        if (u.status === 'pending') return { ok: true, pending: true, message: 'ส่งคำขอใช้งานแล้ว — รอผู้ดูแลระบบอนุมัติ แล้วกดปุ่ม Google อีกครั้ง' };
       }
+      checkStatus(u); touch(u, true);
       return { ok: true, token: makeToken(u), user: pub(u), created };
     }
     case 'register': {
@@ -155,17 +171,20 @@ function run(p) {
       if (String(p.password || '').length < 6) fail('รหัสผ่านอย่างน้อย 6 ตัว');
       if (rows('users').some((u) => u.username === uname)) fail('ชื่อผู้ใช้นี้มีคนใช้แล้ว');
       const salt = uid() + uid();
-      const u = { id: uid(), username: uname, name: String(p.name || uname).trim().slice(0, 60), salt, hash: pwHash(salt, p.password), created: now() };
+      const u = { id: uid(), username: uname, name: String(p.name || uname).trim().slice(0, 60), salt, hash: pwHash(salt, p.password), created: now(),
+        status: m === 'approve' && !adminReg ? 'pending' : 'active', lastSeen: now() };
       put('users', u);
+      if (u.status === 'pending') return { ok: true, pending: true, message: 'สมัครแล้ว — รอผู้ดูแลระบบอนุมัติก่อนจึงจะเข้าสู่ระบบได้' };
       return { ok: true, token: makeToken(u), user: pub(u) };
     }
     case 'login': {
       const u = rows('users').find((x) => x.username === uname);
       if (u && !u.hash) fail('บัญชีนี้เข้าสู่ระบบด้วยปุ่ม “เข้าสู่ระบบด้วย Google”');
       if (!u || pwHash(u.salt, p.password) !== u.hash) { Utilities.sleep(300); fail('ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง'); }
+      checkStatus(u); touch(u, true);
       return { ok: true, token: makeToken(u), user: pub(u) };
     }
-    case 'me': return { ok: true, user: pub(auth(p)) };
+    case 'me': { const u = auth(p); touch(u); return { ok: true, user: pub(u) }; }
     case 'logout': return { ok: true };
     case 'password': {
       const u = auth(p);
@@ -219,7 +238,9 @@ function run(p) {
         else { o.id = uid(); o.created = t; o._row = put('results', o); all.push(o); }
         saved.push(clean(o));
       });
-      return { ok: true, results: saved };
+      let sheetError = '';
+      if (p.sheetRows && p.sheetRows.length) { try { writeSheetRows(e, p.sheetHeader, p.sheetRows); } catch (x) { sheetError = 'บันทึกลง Google Sheet ไม่สำเร็จ: ' + (x.message || x); } }
+      return { ok: true, results: saved, sheetError };
     }
     case 'deleteResults': {
       const e = examFor(auth(p), p.examId), ids = p.ids || [];
@@ -234,7 +255,7 @@ function run(p) {
       rows('exams').forEach((e) => (ex[e.owner] = (ex[e.owner] || 0) + 1));
       rows('results').forEach((r) => (rs[r.owner] = (rs[r.owner] || 0) + 1));
       return { ok: true, regMode: regMode(), regCode: P.getProperty('REG_CODE') || '',
-        users: rows('users').map((u) => ({ ...pub(u), created: u.created, exams: ex[u.id] || 0, results: rs[u.id] || 0 })) };
+        users: rows('users').map((u) => ({ ...pub(u), created: u.created, lastSeen: u.lastSeen, status: isAdmin(u) ? 'active' : (u.status || 'active'), exams: ex[u.id] || 0, results: rs[u.id] || 0 })) };
     }
     case 'adminUserExams': { requireAdmin(p); return { ok: true, exams: examSummaries(String(p.userId)) }; }
     case 'adminResetPassword': {
@@ -256,9 +277,70 @@ function run(p) {
       del('users', [u._row]);
       return { ok: true };
     }
+    case 'adminSetStatus': {
+      requireAdmin(p);
+      const u = rows('users').find((x) => x.id === p.userId);
+      if (!u) fail('ไม่พบผู้ใช้');
+      if (isAdmin(u)) fail('เปลี่ยนสถานะผู้ดูแลระบบไม่ได้');
+      const st = ['active', 'pending', 'suspended'].indexOf(p.status) >= 0 ? p.status : 'active';
+      u.status = st; put('users', u, u._row);
+      return { ok: true, status: st };
+    }
+
+    /* ── Google Sheet ของชุดข้อสอบ ── */
+    case 'sheetInfo': { auth(p); return { ok: true, serviceEmail: Session.getEffectiveUser().getEmail() }; }
+    case 'sheetLink': {
+      const u = auth(p), e = examFor(u, p.examId), d = JSON.parse(e.data);
+      const ownerU = rows('users').find((x) => x.id === e.owner) || u;
+      const url = String(p.url || '').trim();
+      let ss, note = '';
+      const sid = (url.match(/\/spreadsheets\/d\/([\w-]{20,})/) || [])[1];
+      const fid = (url.match(/\/folders\/([\w-]{20,})/) || url.match(/[?&]id=([\w-]{20,})/) || [])[1];
+      if (sid) {
+        try { ss = SpreadsheetApp.openById(sid); } catch (x) { fail('เปิดชีตนี้ไม่ได้ — แชร์ชีตให้ ' + Session.getEffectiveUser().getEmail() + ' เป็น “ผู้แก้ไข” ก่อน'); }
+      } else {
+        ss = SpreadsheetApp.create('ตรวจไว — ' + String(d.title || 'คะแนน').slice(0, 80));
+        const file = DriveApp.getFileById(ss.getId());
+        if (fid) {
+          let folder;
+          try { folder = DriveApp.getFolderById(fid); folder.getName(); } catch (x) { file.setTrashed(true); fail('เปิดโฟลเดอร์นี้ไม่ได้ — แชร์โฟลเดอร์ให้ ' + Session.getEffectiveUser().getEmail() + ' เป็น “ผู้แก้ไข” ก่อน'); }
+          try { file.moveTo(folder); } catch (x) { file.setTrashed(true); fail('สร้างชีตในโฟลเดอร์นี้ไม่ได้ — ต้องให้สิทธิ์ “ผู้แก้ไข” กับ ' + Session.getEffectiveUser().getEmail()); }
+        } else if (url) fail('ลิงก์ไม่ถูกต้อง — ใช้ลิงก์โฟลเดอร์ Google Drive หรือลิงก์ Google Sheet');
+        const em = String(ownerU.username || '');
+        if (/@/.test(em)) { try { file.addEditor(em); } catch (x) { note = 'สร้างชีตแล้ว แต่แชร์ให้ ' + em + ' ไม่ได้ (อาจติดนโยบายโดเมน) — เปิดผ่านโฟลเดอร์ของคุณ หรือให้ผู้ดูแลแชร์ให้'; } }
+        else note = 'บัญชีนี้ไม่ใช่อีเมล จึงแชร์ชีตให้อัตโนมัติไม่ได้ — ใช้ลิงก์โฟลเดอร์ของคุณเองที่แชร์ให้ระบบ';
+      }
+      const tab = scoreTab(ss);
+      if (p.sheetHeader) writeHeader(tab, p.sheetHeader);
+      if (p.roster && p.roster.length) writeRoster(tab, p.roster);
+      d.sheet = { id: ss.getId(), url: ss.getUrl(), name: ss.getName() };
+      put('exams', { id: e.id, owner: e.owner, title: e.title, data: JSON.stringify(d), created: e.created, updated: now() }, e._row);
+      return { ok: true, sheet: d.sheet, note };
+    }
+    case 'sheetUnlink': {
+      const u = auth(p), e = examFor(u, p.examId), d = JSON.parse(e.data);
+      delete d.sheet;
+      put('exams', { id: e.id, owner: e.owner, title: e.title, data: JSON.stringify(d), created: e.created, updated: now() }, e._row);
+      return { ok: true };
+    }
+    case 'sheetPullRoster': {
+      const e = examFor(auth(p), p.examId), d = JSON.parse(e.data);
+      if (!d.sheet) fail('ยังไม่ได้เชื่อม Google Sheet');
+      const tab = scoreTab(SpreadsheetApp.openById(d.sheet.id)), last = tab.getLastRow();
+      if (last < 2) return { ok: true, roster: [] };
+      const v = tab.getRange(2, 1, last - 1, 3).getDisplayValues();
+      return { ok: true, roster: v.filter((r) => String(r[1]).trim()).map((r) => ({ no: String(r[0]).trim(), id: String(r[1]).trim(), name: String(r[2]).trim() })) };
+    }
+    case 'sheetSync': {
+      const e = examFor(auth(p), p.examId);
+      if (p.roster && p.roster.length) { const d = JSON.parse(e.data); if (d.sheet) writeRoster(scoreTab(SpreadsheetApp.openById(d.sheet.id)), p.roster); }
+      const n = writeSheetRows(e, p.sheetHeader, p.sheetRows || []);
+      return { ok: true, written: n };
+    }
+
     case 'adminSetReg': {
       requireAdmin(p);
-      const m = ['open', 'code', 'closed'].indexOf(p.mode) >= 0 ? p.mode : 'open';
+      const m = ['open', 'code', 'closed', 'approve'].indexOf(p.mode) >= 0 ? p.mode : 'open';
       const code = String(p.code || '').trim().slice(0, 40);
       if (m === 'code' && code.length < 4) fail('รหัสสมัครอย่างน้อย 4 ตัว');
       P.setProperty('REG_MODE', m);
@@ -268,13 +350,71 @@ function run(p) {
   }
   fail('ไม่รู้จักคำสั่ง');
 }
+/* ───── เขียน Google Sheet ของครู ───── */
+// แท็บ "คะแนน": A เลขที่ · B เลขประจำตัว · C ชื่อ-สกุล · D… คะแนน (หัวตารางส่งมาจากหน้าเว็บ)
+function scoreTab(ss) {
+  let sh = ss.getSheetByName('คะแนน');
+  if (!sh) {
+    const first = ss.getSheets()[0];
+    if (ss.getSheets().length === 1 && first.getLastRow() === 0) { sh = first; sh.setName('คะแนน'); }
+    else sh = ss.insertSheet('คะแนน', 0);
+    sh.getRange('A:B').setNumberFormat('@');
+    sh.setFrozenRows(1); sh.setFrozenColumns(3);
+    sh.setColumnWidth(3, 220);
+  }
+  return sh;
+}
+function writeHeader(sh, header) {
+  const h = (header || []).slice(0, 80).map(String);
+  if (!h.length) return;
+  sh.getRange(1, 1, 1, h.length).setValues([h]).setFontWeight('bold').setBackground('#eef0ff');
+  const extra = sh.getLastColumn() - h.length;
+  if (extra > 0) sh.getRange(1, h.length + 1, 1, extra).clearContent().setBackground(null);
+}
+function rowIndexBySid(sh) {
+  const last = sh.getLastRow(), map = {};
+  if (last >= 2) sh.getRange(2, 2, last - 1, 1).getDisplayValues().forEach((r, i) => { const k = String(r[0]).trim(); if (k && !map[k]) map[k] = i + 2; });
+  return map;
+}
+function writeRoster(sh, roster) {
+  const idx = rowIndexBySid(sh);
+  let next = Math.max(sh.getLastRow() + 1, 2);
+  roster.slice(0, 500).forEach((s) => {
+    const sid = String(s.id || '').trim(); if (!sid) return;
+    const r = idx[sid] || (idx[sid] = next++);
+    sh.getRange(r, 1, 1, 3).setNumberFormat('@').setValues([[String(s.no || ''), sid, String(s.name || '')]]);
+  });
+}
+function writeSheetRows(e, header, list) {
+  const d = JSON.parse(e.data);
+  if (!d.sheet || !list || !list.length) return 0;
+  const sh = scoreTab(SpreadsheetApp.openById(d.sheet.id));
+  if (header) writeHeader(sh, header);
+  const idx = rowIndexBySid(sh);
+  let next = Math.max(sh.getLastRow() + 1, 2), n = 0;
+  list.slice(0, 500).forEach((x) => {
+    const sid = String(x.sid || '').trim(); if (!sid || sid.indexOf('?') >= 0) return;
+    let r = idx[sid];
+    if (!r) { r = idx[sid] = next++; sh.getRange(r, 1, 1, 3).setNumberFormat('@').setValues([[String(x.no || ''), sid, String(x.name || '')]]); }
+    else {
+      const cur = sh.getRange(r, 1, 1, 3).getDisplayValues()[0];
+      if (!cur[0] && x.no) sh.getRange(r, 1).setNumberFormat('@').setValue(String(x.no));
+      if (!cur[2] && x.name) sh.getRange(r, 3).setValue(String(x.name));
+    }
+    const vals = (x.values || []).slice(0, 77);
+    if (vals.length) sh.getRange(r, 4, 1, vals.length).setValues([vals]);
+    n++;
+  });
+  return n;
+}
 function clean(r) {
   let w = []; try { w = (JSON.parse(r.extra || '{}').w) || []; } catch (x) {}
   return { id: r.id, examId: r.examId, sid: String(r.sid), name: r.name, set: +r.set || 0, ans: String(r.ans), score: +r.score || 0, w, created: r.created, updated: r.updated };
 }
 
 // เรียกครั้งเดียวในตัวแก้ไข (เลือกฟังก์ชันนี้ → เรียกใช้) เพื่ออนุญาตสิทธิ์ "เชื่อมต่อบริการภายนอก" ที่ใช้ตรวจบัตร Google
-function authorizeGoogleSignIn() {
+function authorizeGoogleSignIn() { // ใช้ซ้ำเมื่อระบบต้องการสิทธิ์เพิ่ม (Google, Drive)
   UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=test', { muteHttpExceptions: true });
+  DriveApp.getRootFolder().getName(); // สิทธิ์ Drive: สร้าง/ย้ายชีตไปโฟลเดอร์ของครู และแชร์ให้ครู
   return 'ok';
 }

@@ -30,13 +30,19 @@ async function hash(s) {
 }
 const ADMINS = ['tanaphon@wangchan.ac.th'];
 const USER_RE = /^([a-z0-9._-]{3,30}|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})$/;
+function mockSheetWrite(D, examId, header, list) {
+  D.sheets ||= {}; const sh = (D.sheets[examId] ||= { header: [], rows: {} });
+  if (header) sh.header = header;
+  for (const x of list || []) { if (!x.sid || x.sid.includes('?')) continue; const r = (sh.rows[x.sid] ||= {}); r.no ||= x.no; r.name ||= x.name; r.values = x.values; }
+}
 async function mock(p) {
   await new Promise((r) => setTimeout(r, 120 + Math.random() * 200));
-  const D = load(); D.users ||= []; D.exams ||= []; D.results ||= []; D.sess ||= {}; D.reg ||= { mode: 'open', code: '' };
+  const D = load(); D.users ||= []; D.exams ||= []; D.results ||= []; D.sess ||= {}; D.reg ||= { mode: 'open', code: '' }; D.sheets ||= {};
   const save = () => localStorage.setItem(MK, JSON.stringify(D));
   const fail = (e, x) => { throw Object.assign(new Error(e), x || {}); };
   const isAdmin = (u) => ADMINS.includes(u.username);
-  const me = () => { const u = D.users.find((x) => x.id === D.sess[p.token]); if (!u) fail('กรุณาเข้าสู่ระบบใหม่', { auth: true }); return u; };
+  const status = (u, asAuth) => { if (isAdmin(u)) return; if (u.status === 'pending') fail('บัญชีนี้รอผู้ดูแลระบบอนุมัติ — ลองใหม่ภายหลัง', { auth: !!asAuth }); if (u.status === 'suspended') fail('บัญชีนี้ถูกระงับการใช้งาน — ติดต่อผู้ดูแลระบบ', { auth: !!asAuth }); };
+  const me = () => { const u = D.users.find((x) => x.id === D.sess[p.token]); if (!u) fail('กรุณาเข้าสู่ระบบใหม่', { auth: true }); status(u, true); return u; };
   const admin = () => { const u = me(); if (!isAdmin(u)) fail('เฉพาะผู้ดูแลระบบ'); return u; };
   const own = (id) => { const u = me(), e = D.exams.find((x) => x.id === id && (x.owner === u.id || isAdmin(u))); if (!e) fail('ไม่พบชุดข้อสอบนี้'); return e; };
   const user = (u) => ({ id: u.id, username: u.username, name: u.name, admin: isAdmin(u), hasPassword: !!u.h });
@@ -45,7 +51,7 @@ async function mock(p) {
     count: D.results.filter((r) => r.examId === e.id).length }));
   const uname = String(p.username || '').trim().toLowerCase();
   switch (p.a) {
-    case 'config': return { ok: true, needCode: D.reg.mode === 'code', closed: D.reg.mode === 'closed', demo: true, googleClientId: '' };
+    case 'config': return { ok: true, needCode: D.reg.mode === 'code', closed: D.reg.mode === 'closed', approve: D.reg.mode === 'approve', demo: true, googleClientId: '' };
     case 'register': {
       const adm = ADMINS.includes(uname);
       if (!adm && D.reg.mode === 'closed') fail('ปิดรับสมัครชั่วคราว — ติดต่อผู้ดูแลระบบ');
@@ -53,13 +59,16 @@ async function mock(p) {
       if (!USER_RE.test(uname)) fail('ชื่อผู้ใช้ใช้ a-z 0-9 . _ - ยาว 3–30 ตัว หรือใช้อีเมล');
       if (String(p.password || '').length < 6) fail('รหัสผ่านอย่างน้อย 6 ตัว');
       if (D.users.some((u) => u.username === uname)) fail('ชื่อผู้ใช้นี้มีคนใช้แล้ว');
-      const u = { id: uid(), username: uname, name: String(p.name || uname).trim().slice(0, 60), h: await hash(uname + ':' + p.password), created: new Date().toISOString() };
-      D.users.push(u); const t = uid() + uid(); D.sess[t] = u.id; save();
+      const u = { id: uid(), username: uname, name: String(p.name || uname).trim().slice(0, 60), h: await hash(uname + ':' + p.password), created: new Date().toISOString(), lastSeen: new Date().toISOString(), status: D.reg.mode === 'approve' && !adm ? 'pending' : 'active' };
+      D.users.push(u);
+      if (u.status === 'pending') { save(); return { ok: true, pending: true, message: 'สมัครแล้ว — รอผู้ดูแลระบบอนุมัติก่อนจึงจะเข้าสู่ระบบได้' }; }
+      const t = uid() + uid(); D.sess[t] = u.id; save();
       return { ok: true, token: t, user: user(u) };
     }
     case 'login': {
       const u = D.users.find((x) => x.username === uname);
       if (!u || u.h !== await hash(uname + ':' + p.password)) fail('ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
+      status(u); u.lastSeen = new Date().toISOString();
       const t = uid() + uid(); D.sess[t] = u.id; save();
       return { ok: true, token: t, user: user(u) };
     }
@@ -93,6 +102,7 @@ async function mock(p) {
         else { x = { id: uid(), examId: p.examId, owner: e.owner, sid: r.sid, name: r.name, set: r.set, ans: r.ans, score: r.score, w: r.w || [], created: now, updated: now }; D.results.push(x); }
         out.push(x);
       }
+      if (e.data.sheet && p.sheetRows) mockSheetWrite(D, p.examId, p.sheetHeader, p.sheetRows);
       save(); return { ok: true, results: out };
     }
     case 'deleteResults': { own(p.examId); const ids = new Set(p.ids || []); D.results = D.results.filter((r) => !(r.examId === p.examId && ids.has(r.id))); save(); return { ok: true }; }
@@ -100,7 +110,7 @@ async function mock(p) {
     case 'adminOverview': {
       admin();
       const owners = Object.fromEntries(D.exams.map((e) => [e.id, e.owner]));
-      return { ok: true, regMode: D.reg.mode, regCode: D.reg.code, users: D.users.map((u) => ({ ...user(u), created: u.created,
+      return { ok: true, regMode: D.reg.mode, regCode: D.reg.code, users: D.users.map((u) => ({ ...user(u), created: u.created, lastSeen: u.lastSeen, status: isAdmin(u) ? 'active' : u.status || 'active',
         exams: D.exams.filter((e) => e.owner === u.id).length, results: D.results.filter((r) => owners[r.examId] === u.id).length })) };
     }
     case 'adminUserExams': admin(); return { ok: true, exams: summaries(p.userId) };
@@ -118,8 +128,28 @@ async function mock(p) {
       D.results = D.results.filter((r) => !ex.has(r.examId)); D.exams = D.exams.filter((e) => !ex.has(e.id)); D.users = D.users.filter((x) => x !== u);
       save(); return { ok: true };
     }
+    case 'adminSetStatus': {
+      admin(); const u = D.users.find((x) => x.id === p.userId); if (!u) fail('ไม่พบผู้ใช้'); if (isAdmin(u)) fail('เปลี่ยนสถานะผู้ดูแลระบบไม่ได้');
+      u.status = ['active', 'pending', 'suspended'].includes(p.status) ? p.status : 'active'; save(); return { ok: true, status: u.status };
+    }
+    case 'sheetInfo': me(); return { ok: true, serviceEmail: 'ระบบ@ตัวอย่าง (โหมดทดลอง)' };
+    case 'sheetLink': {
+      const e = own(p.examId);
+      if (p.url && !/\/(spreadsheets\/d|folders)\//.test(p.url)) fail('ลิงก์ไม่ถูกต้อง — ใช้ลิงก์โฟลเดอร์ Google Drive หรือลิงก์ Google Sheet');
+      e.data.sheet = { id: 'demo-' + e.id, url: 'https://docs.google.com/spreadsheets/', name: 'ตรวจไว — ' + e.data.title + ' (จำลอง)' };
+      D.sheets[e.id] ||= { header: [], rows: {} };
+      mockSheetWrite(D, e.id, p.sheetHeader, []); (p.roster || []).forEach((r) => (D.sheets[e.id].rows[r.id] = { ...(D.sheets[e.id].rows[r.id] || {}), no: r.no, name: r.name }));
+      save(); return { ok: true, sheet: e.data.sheet, note: '' };
+    }
+    case 'sheetUnlink': { const e = own(p.examId); delete e.data.sheet; save(); return { ok: true }; }
+    case 'sheetPullRoster': { const e = own(p.examId); const sh = D.sheets[e.id] || { rows: {} }; return { ok: true, roster: Object.entries(sh.rows).map(([id, r]) => ({ no: r.no || '', id, name: r.name || '' })) }; }
+    case 'sheetSync': {
+      const e = own(p.examId); D.sheets[e.id] ||= { header: [], rows: {} };
+      (p.roster || []).forEach((r) => (D.sheets[e.id].rows[r.id] = { ...(D.sheets[e.id].rows[r.id] || {}), no: r.no, name: r.name }));
+      mockSheetWrite(D, e.id, p.sheetHeader, p.sheetRows || []); save(); return { ok: true, written: (p.sheetRows || []).length };
+    }
     case 'adminSetReg': {
-      admin(); const m = ['open', 'code', 'closed'].includes(p.mode) ? p.mode : 'open', code = String(p.code || '').trim();
+      admin(); const m = ['open', 'code', 'closed', 'approve'].includes(p.mode) ? p.mode : 'open', code = String(p.code || '').trim();
       if (m === 'code' && code.length < 4) fail('รหัสสมัครอย่างน้อย 4 ตัว');
       D.reg.mode = m; if (m === 'code') D.reg.code = code; save(); return { ok: true, regMode: m, regCode: D.reg.code };
     }

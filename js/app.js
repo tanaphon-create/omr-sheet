@@ -1,7 +1,7 @@
 // ตรวจไว — แอปหลัก
-import { call, isDemo, token } from './api.js?v=6';
-import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=6';
-import { analyze, drawOverlay, grayOf, locate } from './omr.js?v=6';
+import { call, isDemo, token } from './api.js?v=7';
+import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=7';
+import { analyze, drawOverlay, grayOf, locate } from './omr.js?v=7';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -11,6 +11,7 @@ const S = { user: null, exam: null, results: [], tab: 'design', keySet: 0 };
 
 /* ───── ไอคอน ───── */
 const I = {
+  sheet: '<svg viewBox="0 0 24 24" fill="none" stroke="#16a34a" stroke-width="2" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 9v12"/></svg>',
   shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>',
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
@@ -146,6 +147,7 @@ async function viewLogin() {
         <label class="f">รหัสผ่าน<input class="in" type="password" name="password" required autocomplete="current-password"></label>
         <label class="f" data-r hidden>ยืนยันรหัสผ่าน<input class="in" type="password" name="password2" autocomplete="new-password"></label>
         ${cfg.needCode ? '<label class="f" data-r hidden>รหัสสมัครใช้งาน (ขอจากผู้ดูแลระบบ)<input class="in" name="code" autocomplete="off"></label>' : ''}
+        ${cfg.approve ? '<p class="badge pri" data-r hidden style="white-space:normal;border-radius:10px;padding:8px 12px">สมัครแล้วต้องรอผู้ดูแลระบบอนุมัติก่อนใช้งาน</p>' : ''}
         ${cfg.closed ? '<p class="badge warn" data-r hidden style="white-space:normal;border-radius:10px;padding:8px 12px">ขณะนี้ปิดรับสมัคร — ติดต่อผู้ดูแลระบบเพื่อขอบัญชี</p>' : ''}
         <div class="err" id="ae" role="alert"></div>
         <button class="btn primary" id="ab" style="min-height:46px">เข้าสู่ระบบ</button>
@@ -170,6 +172,7 @@ async function viewLogin() {
     if (gn) gn.innerHTML = '<span class="spinner" style="width:12px;height:12px"></span> กำลังเข้าสู่ระบบด้วย Google…';
     try {
       const r = await busy(null, () => call('google', { credential: cred, code: f.code ? f.code.value : '' }));
+      if (r.pending) { if (gn) gn.textContent = gt; err.textContent = ''; return modal(`<h2>ส่งคำขอใช้งานแล้ว</h2><p style="color:var(--muted)">${esc(r.message)}</p><div class="modal-foot"><button class="btn primary" data-close="">ตกลง</button></div>`); }
       token.set(r.token); S.user = r.user; if (r.created) toast('สร้างบัญชีด้วย Google แล้ว ยินดีต้อนรับ', 'ok');
       location.hash = '#/'; route();
     } catch (x) {
@@ -192,6 +195,7 @@ async function viewLogin() {
     }
     try {
       const r = await busy($('#ab'), () => call(mode, { username: f.username.value, password: f.password.value, name: f.name.value, code: f.code ? f.code.value : '' }));
+      if (r.pending) { setMode('login'); return modal(`<h2>สมัครเรียบร้อย</h2><p style="color:var(--muted)">${esc(r.message)}</p><div class="modal-foot"><button class="btn primary" data-close="">ตกลง</button></div>`); }
       token.set(r.token); S.user = r.user; location.hash = '#/'; route();
     } catch (x) { err.textContent = x.message; }
   };
@@ -280,6 +284,15 @@ function tempPassword() {
   const c = 'abcdefghjkmnpqrstuvwxyz23456789', b = crypto.getRandomValues(new Uint8Array(8));
   return Array.from(b, (x) => c[x % c.length]).join('');
 }
+const ago = (t) => {
+  const ms = Date.now() - (Date.parse(t || '') || 0);
+  if (!t || ms > 400 * 864e5) return '<span class="hint">–</span>';
+  if (ms < 3600e3) return 'ไม่ถึงชั่วโมง';
+  if (ms < 864e5) return Math.floor(ms / 3600e3) + ' ชม.ที่แล้ว';
+  if (ms < 30 * 864e5) return Math.floor(ms / 864e5) + ' วันที่แล้ว';
+  return fmtDate(t);
+};
+const statusBadge = (u) => u.status === 'pending' ? '<span class="badge warn">รออนุมัติ</span>' : u.status === 'suspended' ? '<span class="badge bad">ระงับ</span>' : '<span class="badge ok">ใช้งาน</span>';
 async function viewAdmin() {
   document.title = 'ผู้ดูแลระบบ — ตรวจไว';
   S.exam = null;
@@ -288,48 +301,57 @@ async function viewAdmin() {
   let D;
   try { D = await call('adminOverview'); }
   catch (e) { handle(e); $('#main').innerHTML = `<div class="card empty"><h3>โหลดไม่สำเร็จ</h3><p>${esc(e.message)}</p><a class="btn" href="#/">กลับหน้าแรก</a></div>`; return; }
-  const users = D.users.sort((a, b) => String(b.created).localeCompare(String(a.created)));
+  const users = D.users.sort((a, b) => (b.status === 'pending') - (a.status === 'pending') || String(b.lastSeen || b.created).localeCompare(String(a.lastSeen || a.created)));
   const tot = (k) => users.reduce((s, u) => s + (u[k] || 0), 0);
   $('#main').innerHTML = `
     <div class="hello"><div><h1 class="row" style="gap:10px">${I.shield.replace('<svg', '<svg width="28" height="28"')} ผู้ดูแลระบบ</h1><p>จัดการผู้ใช้ทั้งหมด ดูชุดข้อสอบและผลคะแนนของทุกคน และตั้งค่าการสมัคร</p></div>
       <a class="btn" href="#/">${I.back} ชุดข้อสอบของฉัน</a></div>
     <div class="stats">
       <div class="card stat"><b>${users.length}</b><span>ผู้ใช้</span></div>
+      <div class="card stat" ${users.some((u) => u.status === 'pending') ? 'style="border-color:#f6c88a;background:var(--warn-50)"' : ''}><b>${users.filter((u) => u.status === 'pending').length}</b><span>รออนุมัติ</span></div>
+      <div class="card stat"><b>${users.filter((u) => u.lastSeen && Date.now() - Date.parse(u.lastSeen) < 7 * 864e5).length}</b><span>เข้าใช้ใน 7 วัน</span></div>
       <div class="card stat"><b>${tot('exams')}</b><span>ชุดข้อสอบทั้งหมด</span></div>
       <div class="card stat"><b>${tot('results')}</b><span>กระดาษที่ตรวจแล้ว</span></div>
     </div>
     <div class="card pad stack" style="margin-bottom:18px">
       <div><h2>การสมัครใช้งาน</h2><p class="hint" style="margin:2px 0 0">ผู้ดูแลระบบ (${esc(S.user.username)}) สมัคร/เข้าสู่ระบบได้เสมอ ไม่ว่าจะตั้งแบบไหน</p></div>
-      <div class="seg" id="rm" role="group" aria-label="โหมดการสมัคร">${[['open', 'เปิดให้ทุกคน'], ['code', 'ต้องใช้รหัสสมัคร'], ['closed', 'ปิดรับสมัคร']].map(([v, t]) => `<button type="button" data-v="${v}" aria-pressed="${D.regMode === v}">${t}</button>`).join('')}</div>
+      <div class="seg" id="rm" role="group" aria-label="โหมดการสมัคร">${[['open', 'เปิดให้ทุกคน'], ['approve', 'ต้องรอแอดมินอนุมัติ'], ['code', 'ต้องใช้รหัสสมัคร'], ['closed', 'ปิดรับสมัคร']].map(([v, t]) => `<button type="button" data-v="${v}" aria-pressed="${D.regMode === v}">${t}</button>`).join('')}</div>
       <div class="row" id="rcw" ${D.regMode === 'code' ? '' : 'hidden'}><label class="f grow" style="max-width:320px">รหัสสมัคร (บอกครูที่ต้องการให้ใช้)<input class="in" id="rc" value="${esc(D.regCode)}" maxlength="40" autocomplete="off"></label>
         <button class="btn sm" id="rcg" style="align-self:end">สุ่มรหัส</button></div>
       <div class="row"><button class="btn primary sm" id="rsave">บันทึกการตั้งค่า</button><span class="hint" id="rst"></span></div>
     </div>
     <div class="card pad">
       <div class="section-title"><h2>ผู้ใช้ทั้งหมด</h2><input class="in" id="uq" type="search" placeholder="ค้นหาชื่อ/ชื่อผู้ใช้" style="max-width:240px;min-height:36px" aria-label="ค้นหาผู้ใช้"></div>
-      <div class="table-wrap"><table class="t"><thead><tr><th>ชื่อ</th><th>ชื่อผู้ใช้</th><th>สมัครเมื่อ</th><th class="num">ชุดข้อสอบ</th><th class="num">ตรวจแล้ว</th><th><span class="sr">จัดการ</span></th></tr></thead><tbody id="ut"></tbody></table></div>
+      <div class="table-wrap"><table class="t"><thead><tr><th>ชื่อ</th><th>ชื่อผู้ใช้</th><th>สถานะ</th><th>เข้าใช้ล่าสุด</th><th>สมัครเมื่อ</th><th class="num">ชุดข้อสอบ</th><th class="num">ตรวจแล้ว</th><th><span class="sr">จัดการ</span></th></tr></thead><tbody id="ut"></tbody></table></div>
     </div>`;
   let mode = D.regMode;
   $('#rm').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; mode = b.dataset.v; $$('#rm button').forEach((x) => x.setAttribute('aria-pressed', x === b)); $('#rcw').hidden = mode !== 'code'; $('#rst').textContent = 'ยังไม่ได้บันทึก'; };
   $('#rcg').onclick = () => { $('#rc').value = tempPassword().slice(0, 6).toUpperCase(); $('#rst').textContent = 'ยังไม่ได้บันทึก'; };
   $('#rsave').onclick = async (e) => {
-    try { const r = await busy(e.currentTarget, () => call('adminSetReg', { mode, code: $('#rc').value })); $('#rst').textContent = ''; toast(r.regMode === 'code' ? `ตั้งรหัสสมัครแล้ว: ${r.regCode}` : r.regMode === 'closed' ? 'ปิดรับสมัครแล้ว' : 'เปิดให้ทุกคนสมัครแล้ว', 'ok'); }
+    try { const r = await busy(e.currentTarget, () => call('adminSetReg', { mode, code: $('#rc').value })); $('#rst').textContent = ''; toast(r.regMode === 'code' ? `ตั้งรหัสสมัครแล้ว: ${r.regCode}` : r.regMode === 'closed' ? 'ปิดรับสมัครแล้ว' : r.regMode === 'approve' ? 'ผู้ใช้ใหม่ต้องรอคุณอนุมัติ' : 'เปิดให้ทุกคนสมัครแล้ว', 'ok'); }
     catch (x) { $('#rst').textContent = x.message; }
   };
   const draw = () => {
     const q = ($('#uq').value || '').toLowerCase();
     const list = users.filter((u) => !q || (u.name + ' ' + u.username).toLowerCase().includes(q));
     $('#ut').innerHTML = list.map((u) => `<tr data-u="${esc(u.id)}"><td><b>${esc(u.name)}</b> ${u.admin ? '<span class="badge pri">แอดมิน</span>' : ''}${u.hasPassword === false ? ' <span class="badge">Google</span>' : ''}${u.id === S.user.id ? ' <span class="badge">คุณ</span>' : ''}</td>
-      <td>${esc(u.username)}</td><td>${fmtDate(u.created)}</td><td class="num">${u.exams}</td><td class="num">${u.results}</td>
-      <td style="text-align:right;white-space:nowrap"><button class="btn sm" data-ex="${esc(u.id)}" ${u.exams ? '' : 'disabled'}>ดูชุดข้อสอบ</button>
+      <td>${esc(u.username)}</td><td>${statusBadge(u)}</td><td>${ago(u.lastSeen)}</td><td>${fmtDate(u.created)}</td><td class="num">${u.exams}</td><td class="num">${u.results}</td>
+      <td style="text-align:right;white-space:nowrap">${u.admin ? '' : u.status === 'pending' ? `<button class="btn sm primary" data-st="active" data-id="${esc(u.id)}">อนุมัติ</button>` : u.status === 'suspended' ? `<button class="btn sm" data-st="active" data-id="${esc(u.id)}">เปิดใช้</button>` : `<button class="btn sm ghost" data-st="suspended" data-id="${esc(u.id)}">ระงับ</button>`}
+        <button class="btn sm" data-ex="${esc(u.id)}" ${u.exams ? '' : 'disabled'}>ดูชุดข้อสอบ</button>
         <button class="btn ghost sm icon" data-pw="${esc(u.id)}" title="รีเซ็ตรหัสผ่าน" aria-label="รีเซ็ตรหัสผ่าน ${esc(u.username)}">${I.key}</button>
         ${u.id === S.user.id ? '' : `<button class="btn ghost sm icon danger" data-del="${esc(u.id)}" title="ลบผู้ใช้" aria-label="ลบผู้ใช้ ${esc(u.username)}">${I.trash}</button>`}</td></tr>
-      <tr class="sub-row" data-for="${esc(u.id)}" hidden><td colspan="6"></td></tr>`).join('') || '<tr><td colspan="6" class="hint" style="text-align:center;padding:24px">ไม่พบผู้ใช้</td></tr>';
+      <tr class="sub-row" data-for="${esc(u.id)}" hidden><td colspan="8"></td></tr>`).join('') || '<tr><td colspan="8" class="hint" style="text-align:center;padding:24px">ไม่พบผู้ใช้</td></tr>';
   };
   draw();
   $('#uq').oninput = draw;
   $('#ut').onclick = async (e) => {
-    const bEx = e.target.closest('[data-ex]'), bPw = e.target.closest('[data-pw]'), bDel = e.target.closest('[data-del]');
+    const bEx = e.target.closest('[data-ex]'), bPw = e.target.closest('[data-pw]'), bDel = e.target.closest('[data-del]'), bSt = e.target.closest('[data-st]');
+    if (bSt) {
+      const u = users.find((x) => x.id === bSt.dataset.id), st = bSt.dataset.st;
+      if (st === 'suspended' && !(await confirmBox('ระงับผู้ใช้?', `<b>${esc(u.name)}</b> จะเข้าสู่ระบบไม่ได้จนกว่าจะเปิดใช้อีกครั้ง (ข้อมูลไม่ถูกลบ)`, 'ระงับ'))) return;
+      try { await busy(bSt, () => call('adminSetStatus', { userId: u.id, status: st })); u.status = st; toast(st === 'active' ? `อนุญาตให้ ${u.name} ใช้งานแล้ว` : 'ระงับแล้ว', 'ok'); draw(); } catch (x) { handle(x); }
+      return;
+    }
     if (bEx) {
       const id = bEx.dataset.ex, row = $(`tr[data-for="${id}"]`), cell = row.firstElementChild;
       if (!row.hidden) { row.hidden = true; return; }
@@ -788,7 +810,8 @@ function resultSummary(res) {
 async function saveResult(res) {
   const sc = score(S.exam, res.answers, res.set);
   const row = { id: res.id, sid: res.sid, name: res.name ?? nameOf(res.sid), set: res.set, ans: res.answers, score: sc.score };
-  const r = await call('saveResults', { examId: S.exam.id, rows: [row] });
+  const r = await call('saveResults', { examId: S.exam.id, rows: [row], ...sheetExtras([row]) });
+  noteSheet(r);
   for (const x of r.results) { const i = S.results.findIndex((y) => y.id === x.id); if (i >= 0) S.results[i] = x; else S.results.push(x); }
   return r.results[0];
 }
@@ -964,7 +987,7 @@ function scanFiles() {
     await busy(e.currentTarget, async () => {
       try {
         const rows = todo.map((q) => ({ sid: q.res.sid, name: nameOf(q.res.sid), set: q.res.set, ans: q.res.answers, score: score(S.exam, q.res.answers, q.res.set).score }));
-        const r = await call('saveResults', { examId: S.exam.id, rows });
+        const r = await call('saveResults', { examId: S.exam.id, rows, ...sheetExtras(rows) }); noteSheet(r);
         for (const x of r.results) { const i = S.results.findIndex((y) => y.id === x.id); if (i >= 0) S.results[i] = x; else S.results.push(x); }
         todo.forEach((q) => (q.saved = true)); toast(`บันทึก ${todo.length} แผ่นแล้ว`, 'ok');
       } catch (x) { handle(x); }
@@ -1042,7 +1065,8 @@ function paneResults() {
   const ex = S.exam, L = labelsOf(ex);
   S.sort = S.sort || { k: 'sid', d: 1 };
   const WR = ex.written && ex.written.on && ex.written.items.length;
-  const rows = S.results.map((r) => { const sc = score(ex, r.ans, r.set), wt = WR ? sumW(r.w) : 0; return { ...r, name: r.name || nameOf(r.sid), mc: sc.score, wt, sc: +(sc.score + wt).toFixed(2), right: sc.right, per: sc.per }; });
+  const hasNo = ex.roster.some((x) => x.no);
+  const rows = S.results.map((r) => { const sc = score(ex, r.ans, r.set), wt = WR ? sumW(r.w) : 0; return { ...r, no: noOf(r.sid), name: r.name || nameOf(r.sid), mc: sc.score, wt, sc: +(sc.score + wt).toFixed(2), right: sc.right, per: sc.per }; });
   const total = +(totalPoints(ex) + (WR ? writtenTotal(ex) : 0)).toFixed(2), n = rows.length;
   const scores = rows.map((r) => r.sc), mean = n ? scores.reduce((a, b) => a + b, 0) / n : 0;
   const sd = n > 1 ? Math.sqrt(scores.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1)) : 0;
@@ -1066,12 +1090,13 @@ function paneResults() {
           <div class="row"><input class="in" id="rq" type="search" placeholder="ค้นหาเลข/ชื่อ" style="max-width:180px;min-height:36px" aria-label="ค้นหา">
           ${WR ? `<button class="btn sm primary" id="wsc">${I.edit} กรอกคะแนนข้อเขียน</button>` : ''}<button class="btn sm" id="csv" ${n ? '' : 'disabled'}>${I.dl} ส่งออก Excel (CSV)</button></div></div>
         <div class="table-wrap"><table class="t"><thead><tr>
-          ${[['sid', 'เลขประจำตัว'], ['name', 'ชื่อ-สกุล'], ...(setCount(ex) > 1 ? [['set', 'ชุด']] : []), ...(WR ? [['mc', 'ปรนัย'], ['wt', 'ข้อเขียน'], ['sc', 'รวม']] : [['sc', 'คะแนน']]), ['pct', '%']].map(([k, l]) => `<th${['sc', 'pct', 'mc', 'wt'].includes(k) ? ' class="num"' : ''}><button data-sort="${k}">${l}${S.sort.k === k ? (S.sort.d > 0 ? ' ▲' : ' ▼') : ''}</button></th>`).join('')}
+          ${[...(hasNo ? [['no', 'เลขที่']] : []), ['sid', 'เลขประจำตัว'], ['name', 'ชื่อ-สกุล'], ...(setCount(ex) > 1 ? [['set', 'ชุด']] : []), ...(WR ? [['mc', 'ปรนัย'], ['wt', 'ข้อเขียน'], ['sc', 'รวม']] : [['sc', 'คะแนน']]), ['pct', '%']].map(([k, l]) => `<th${['sc', 'pct', 'mc', 'wt'].includes(k) ? ' class="num"' : ''}><button data-sort="${k}">${l}${S.sort.k === k ? (S.sort.d > 0 ? ' ▲' : ' ▼') : ''}</button></th>`).join('')}
           <th><span class="sr">จัดการ</span></th></tr></thead><tbody id="tb"></tbody></table></div>
       </div>
       <div class="stack">
         <div class="card pad"><h2>การกระจายคะแนน</h2><div class="hist" role="img" aria-label="ฮิสโตแกรมคะแนน">${hist.map((c) => `<div style="height:${(c / hmax) * 100}%"><span>${c || ''}</span></div>`).join('')}</div>
           <div class="hist-x">${hist.map((_, i) => `<span>${Math.round((i * total) / bins)}</span>`).join('')}</div></div>
+        ${sheetCard()}
         <div class="card pad"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2>รายชื่อนักเรียน</h2><button class="btn sm" id="ros">${ex.roster.length ? 'แก้ไข' : 'นำเข้า'}รายชื่อ</button></div>
           <p class="hint" style="margin:0">${ex.roster.length ? `${ex.roster.length} คน · ยังไม่ได้ตรวจ ${notYet.length} คน` : 'วางรายชื่อจาก Excel เพื่อจับคู่ชื่อจากเลขประจำตัวอัตโนมัติ'}</p>
           ${notYet.length ? `<details style="margin-top:8px"><summary style="cursor:pointer;color:var(--primary)">ดูคนที่ยังไม่ได้ตรวจ</summary><ul style="margin:6px 0 0;padding-left:20px;color:var(--muted);max-height:200px;overflow:auto">${notYet.map((s) => `<li>${esc(s.id)} ${esc(s.name)}</li>`).join('')}</ul></details>` : ''}
@@ -1086,7 +1111,7 @@ function paneResults() {
     const list = rows.filter((r) => !q || (r.sid + ' ' + r.name).toLowerCase().includes(q)).map((r) => ({ ...r, pct: total ? r.sc / total : 0 }));
     const { k, d } = S.sort;
     list.sort((a, b) => (typeof a[k] === 'number' ? a[k] - b[k] : String(a[k] || '').localeCompare(String(b[k] || ''), 'th', { numeric: true })) * d);
-    $('#tb').innerHTML = list.length ? list.map((r) => `<tr><td><b>${esc(r.sid || '—')}</b></td><td>${esc(r.name || '')}</td>${setCount(ex) > 1 ? `<td>${L[r.set] || ''}</td>` : ''}
+    $('#tb').innerHTML = list.length ? list.map((r) => `<tr>${hasNo ? `<td>${esc(r.no)}</td>` : ''}<td><b>${esc(r.sid || '—')}</b></td><td>${esc(r.name || '')}</td>${setCount(ex) > 1 ? `<td>${L[r.set] || ''}</td>` : ''}
       ${WR ? `<td class="num">${f1(r.mc)}</td><td class="num">${Array.isArray(r.w) && r.w.some((v) => v !== '' && v != null) ? f1(r.wt) : '<span class="hint">–</span>'}</td>` : ''}<td class="num"><b>${f1(r.sc)}</b></td><td class="num"><div class="bar-cell"><div class="bar"><i style="width:${r.pct * 100}%;background:${r.pct >= 0.5 ? 'var(--ok)' : 'var(--bad)'}"></i></div>${Math.round(r.pct * 100)}</div></td>
       <td style="text-align:right"><button class="btn ghost sm icon" data-ed="${esc(r.id)}" aria-label="แก้ไข ${esc(r.sid)}">${I.edit}</button><button class="btn ghost sm icon danger" data-rm="${esc(r.id)}" aria-label="ลบ ${esc(r.sid)}">${I.trash}</button></td></tr>`).join('')
       : `<tr><td colspan="10" class="hint" style="text-align:center;padding:28px">${n ? 'ไม่พบรายการที่ค้นหา' : `ยังไม่มีผลคะแนน — <a href="#/exam/${ex.id}/scan">เริ่มตรวจ</a>`}</td></tr>`;
@@ -1108,15 +1133,16 @@ function paneResults() {
   };
   $('#csv').onclick = () => {
     const wItems = WR ? ex.written.items : [];
-    const head = ['เลขประจำตัว', 'ชื่อ-สกุล', ...(setCount(ex) > 1 ? ['ชุด'] : []), ...(WR ? ['ปรนัย', ...wItems.map((it) => `ข้อเขียน ${it.l} (${it.max})`), 'ข้อเขียนรวม'] : []), WR ? 'รวม' : 'คะแนน', 'คะแนนเต็ม', 'ร้อยละ', 'ถูก(ข้อ)', ...Array.from({ length: ex.n }, (_, q) => `ข้อ${q + 1}`)];
+    const head = ['เลขที่', 'เลขประจำตัว', 'ชื่อ-สกุล', ...(setCount(ex) > 1 ? ['ชุด'] : []), ...(WR ? ['ปรนัย', ...wItems.map((it) => `ข้อเขียน ${it.l} (${it.max})`), 'ข้อเขียนรวม'] : []), WR ? 'รวม' : 'คะแนน', 'คะแนนเต็ม', 'ร้อยละ', 'ถูก(ข้อ)', ...Array.from({ length: ex.n }, (_, q) => `ข้อ${q + 1}`)];
     const lines = [head, ...rows.sort((a, b) => String(a.sid).localeCompare(String(b.sid), 'th', { numeric: true })).map((r) => [
-      r.sid, r.name, ...(setCount(ex) > 1 ? [L[r.set]] : []), ...(WR ? [r.mc, ...wItems.map((_, i) => (Array.isArray(r.w) ? r.w[i] ?? '' : '')), r.wt] : []), r.sc, total, total ? Math.round((r.sc / total) * 10000) / 100 : 0, r.right,
+      r.no, r.sid, r.name, ...(setCount(ex) > 1 ? [L[r.set]] : []), ...(WR ? [r.mc, ...wItems.map((_, i) => (Array.isArray(r.w) ? r.w[i] ?? '' : '')), r.wt] : []), r.sc, total, total ? Math.round((r.sc / total) * 10000) / 100 : 0, r.right,
       ...Array.from({ length: ex.n }, (_, q) => { const a = (r.ans || '')[q] || '-'; return a === '-' ? '' : a === '*' ? 'ซ้ำ' : L[+a]; })])];
     const csv = '﻿' + lines.map((l) => l.map((v) => { const s = String(v ?? ''); return /^[0-9]+$/.test(s) && s.startsWith('0') ? `="${s}"` : /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }).join(',')).join('\r\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     a.download = `${ex.title.replace(/[\\/:*?"<>|]/g, '_')} - คะแนน.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
   $('#ros').onclick = rosterDialog;
+  bindSheetCard();
   if ($('#wsc')) $('#wsc').onclick = writtenDialog;
 
   // วิเคราะห์รายข้อ
@@ -1174,7 +1200,7 @@ function writtenDialog() {
       });
       if (!rowsOut.length) return close();
       try {
-        const res = await busy($('#wok', m), () => call('saveResults', { examId: ex.id, rows: rowsOut }));
+        const res = await busy($('#wok', m), () => call('saveResults', { examId: ex.id, rows: rowsOut, ...sheetExtras(rowsOut) })); noteSheet(res);
         for (const x of res.results) { const i = S.results.findIndex((y) => y.id === x.id); if (i >= 0) S.results[i] = x; else S.results.push(x); }
         toast(`บันทึกคะแนนข้อเขียน ${rowsOut.length} คน`, 'ok'); close(); paneResults();
       } catch (x) { $('#we', m).textContent = x.message; }
@@ -1182,24 +1208,126 @@ function writtenDialog() {
   } });
 }
 
+/* ───── Google Sheet ของชุดข้อสอบ ───── */
+const noOf = (sid) => { const r = S.exam.roster.find((x) => x.id === sid); return r ? r.no || '' : ''; };
+function sheetHeader(ex) {
+  const WR = ex.written && ex.written.on && ex.written.items.length;
+  const total = +(totalPoints(ex) + (WR ? writtenTotal(ex) : 0)).toFixed(2);
+  return ['เลขที่', 'เลขประจำตัว', 'ชื่อ-สกุล', ...(setCount(ex) > 1 ? ['ชุด'] : []), `ปรนัย (${totalPoints(ex)})`,
+    ...(WR ? [...ex.written.items.map((it) => `ข้อเขียน ข้อ ${it.l} (${it.max})`), `ข้อเขียนรวม (${writtenTotal(ex)})`] : []),
+    `รวม (${total})`, 'ร้อยละ', 'บันทึกล่าสุด'];
+}
+// r: { sid, name, set, ans, w }
+function sheetRow(ex, r) {
+  const WR = ex.written && ex.written.on && ex.written.items.length, L = labelsOf(ex);
+  const sc = score(ex, r.ans, r.set), w = Array.isArray(r.w) ? r.w : [], wt = WR ? sumW(w) : 0;
+  const total = +(totalPoints(ex) + (WR ? writtenTotal(ex) : 0)).toFixed(2), sum = +(sc.score + wt).toFixed(2);
+  const scanned = !!String(r.ans || '').replace(/-/g, '');
+  const vals = [...(setCount(ex) > 1 ? [scanned ? L[r.set] || '' : ''] : []), scanned ? sc.score : '',
+    ...(WR ? [...ex.written.items.map((_, i) => (w[i] === '' || w[i] == null ? '' : +w[i])), w.some((v) => v !== '' && v != null) ? wt : ''] : []),
+    sum, total ? Math.round((sum / total) * 10000) / 100 : 0, new Date().toLocaleString('th-TH')];
+  return { sid: r.sid, name: r.name || nameOf(r.sid), no: noOf(r.sid), values: vals };
+}
+// แนบข้อมูลลงชีตไปกับการบันทึกผล (ถ้าเชื่อมชีตไว้)
+function sheetExtras(rows) {
+  const ex = S.exam;
+  if (!ex.sheet) return {};
+  const full = rows.map((row) => { const old = S.results.find((x) => (row.id && x.id === row.id) || (row.sid && x.sid === row.sid)) || {}; return { ...old, ...row, w: row.w !== undefined ? row.w : old.w }; });
+  return { sheetHeader: sheetHeader(ex), sheetRows: full.map((r) => sheetRow(ex, r)) };
+}
+function noteSheet(r) { if (r && r.sheetError) toast(r.sheetError, 'bad'); }
+
+function sheetCard() {
+  const sh = S.exam.sheet;
+  return `<div class="card pad" id="shc"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 class="row" style="gap:8px">${I.sheet} Google Sheet</h2>
+    ${sh ? '<span class="badge ok">เชื่อมแล้ว</span>' : ''}</div>
+    ${sh ? `<p style="margin:0 0 10px"><a href="${esc(sh.url)}" target="_blank" rel="noopener">${esc(sh.name || 'เปิดชีต')} ↗</a></p>
+      <p class="hint" style="margin:0 0 10px">สแกนแล้วคะแนนลงแถวของนักเรียนตามเลขประจำตัวอัตโนมัติ · ชีตนี้เห็นเฉพาะคุณ (และผู้ดูแลระบบ)</p>
+      <div class="row"><button class="btn sm" id="shPull">ดึงรายชื่อจากชีต</button><button class="btn sm" id="shSync">ส่งคะแนนทั้งหมดไปชีต</button><button class="btn sm ghost danger" id="shOff">ยกเลิกการเชื่อม</button></div>`
+    : `<p class="hint" style="margin:0 0 10px">สร้างตารางคะแนนใน Google Drive ของคุณ (เลขที่ · เลขประจำตัว · ชื่อ-สกุล · คะแนน) แล้วระบบบันทึกคะแนนลงให้ทุกครั้งที่สแกน</p>
+      <button class="btn sm primary" id="shOn">เชื่อม Google Sheet</button>`}</div>`;
+}
+function bindSheetCard() {
+  const ex = S.exam;
+  if ($('#shOn')) $('#shOn').onclick = sheetDialog;
+  if ($('#shPull')) $('#shPull').onclick = async (e) => {
+    try {
+      const r = await busy(e.currentTarget, () => call('sheetPullRoster', { examId: ex.id }));
+      if (!r.roster.length) return toast('ในชีตยังไม่มีรายชื่อ (คอลัมน์ B เลขประจำตัว)', 'bad');
+      ex.roster = r.roster.slice(0, 400); await save(true); toast(`ดึงรายชื่อ ${ex.roster.length} คนจากชีตแล้ว`, 'ok'); paneResults();
+    } catch (x) { handle(x); }
+  };
+  if ($('#shSync')) $('#shSync').onclick = async (e) => {
+    try {
+      const rows = S.results.map((r) => sheetRow(ex, r));
+      const r = await busy(e.currentTarget, () => call('sheetSync', { examId: ex.id, sheetHeader: sheetHeader(ex), sheetRows: rows, roster: ex.roster }));
+      toast(`ส่งคะแนน ${r.written} คนไปชีตแล้ว`, 'ok');
+    } catch (x) { handle(x); }
+  };
+  if ($('#shOff')) $('#shOff').onclick = async () => {
+    if (!(await confirmBox('ยกเลิกการเชื่อมชีต?', 'ชีตเดิมใน Google Drive ยังอยู่ครบ เพียงแต่ระบบจะไม่บันทึกคะแนนลงไปอีก', 'ยกเลิกการเชื่อม'))) return;
+    try { await call('sheetUnlink', { examId: ex.id }); delete ex.sheet; toast('ยกเลิกการเชื่อมแล้ว'); paneResults(); } catch (x) { handle(x); }
+  };
+}
+async function sheetDialog() {
+  const ex = S.exam;
+  let email = '';
+  try { email = (await call('sheetInfo')).serviceEmail; } catch (x) { return handle(x); }
+  let mode = 'new';
+  modal(`<h2>เชื่อม Google Sheet</h2>
+    <div class="seg" id="shm" style="margin:12px 0"><button type="button" data-v="new" aria-pressed="true">สร้างชีตใหม่</button><button type="button" data-v="old" aria-pressed="false">ใช้ชีตที่มีอยู่</button></div>
+    <div id="shNew">
+      <label class="f">ลิงก์โฟลเดอร์ Google Drive ที่จะเก็บชีต (ไม่บังคับ)<input class="in" id="shFolder" placeholder="https://drive.google.com/drive/folders/..." autocomplete="off"></label>
+      <ol class="hint" style="margin:10px 0 0;padding-left:18px;display:grid;gap:4px">
+        <li>เปิดโฟลเดอร์ใน Google Drive → กด “แชร์” → เพิ่ม <b class="copyable">${esc(email)}</b> เป็น <b>ผู้แก้ไข</b></li>
+        <li>คัดลอกลิงก์โฟลเดอร์มาวางด้านบน แล้วกด “สร้างชีต”</li>
+        <li>ถ้าเว้นว่าง ระบบสร้างชีตในไดรฟ์ของระบบแล้วแชร์ให้ ${/@/.test(S.user.username) ? `<b>${esc(S.user.username)}</b> คนเดียว` : 'บัญชีของคุณไม่ได้ใช้อีเมล จึงแนะนำให้ใช้ลิงก์โฟลเดอร์'}</li>
+      </ol></div>
+    <div id="shOld" hidden>
+      <label class="f">ลิงก์ Google Sheet<input class="in" id="shUrl" placeholder="https://docs.google.com/spreadsheets/d/..." autocomplete="off"></label>
+      <p class="hint" style="margin:10px 0 0">แชร์ชีตให้ <b>${esc(email)}</b> เป็น <b>ผู้แก้ไข</b> ก่อน · ระบบใช้แท็บชื่อ “คะแนน” (สร้างให้ถ้ายังไม่มี) คอลัมน์ A เลขที่ · B เลขประจำตัว · C ชื่อ-สกุล</p></div>
+    <p class="hint" style="margin:12px 0 0">ชีตเป็นส่วนตัว — คนอื่นเปิดไม่ได้ ยกเว้นคุณแชร์เอง ${ex.roster.length ? `· รายชื่อ ${ex.roster.length} คนจะถูกใส่ลงชีตให้` : ''}</p>
+    <div class="err" id="she"></div>
+    <div class="modal-foot"><button class="btn" data-close="">ยกเลิก</button><button class="btn primary" id="shGo">สร้างชีต</button></div>`,
+  { onOpen: (m, close) => {
+    $('#shm', m).onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; mode = b.dataset.v; $$('#shm button', m).forEach((x) => x.setAttribute('aria-pressed', x === b)); $('#shNew', m).hidden = mode !== 'new'; $('#shOld', m).hidden = mode !== 'old'; $('#shGo', m).textContent = mode === 'new' ? 'สร้างชีต' : 'เชื่อมชีตนี้'; };
+    $('#shGo', m).onclick = async () => {
+      const url = mode === 'new' ? $('#shFolder', m).value.trim() : $('#shUrl', m).value.trim();
+      if (mode === 'old' && !/\/spreadsheets\/d\//.test(url)) return ($('#she', m).textContent = 'วางลิงก์ Google Sheet ที่ขึ้นต้นด้วย docs.google.com/spreadsheets/d/…');
+      if (mode === 'new' && url && !/\/folders\/|[?&]id=/.test(url)) return ($('#she', m).textContent = 'ลิงก์โฟลเดอร์ไม่ถูกต้อง (ต้องมี /folders/…)');
+      try {
+        const r = await busy($('#shGo', m), () => call('sheetLink', { examId: ex.id, url, sheetHeader: sheetHeader(ex), roster: ex.roster }));
+        ex.sheet = r.sheet; close();
+        if (r.note) toast(r.note, 'bad'); else toast('เชื่อม Google Sheet แล้ว', 'ok');
+        if (S.results.length) { try { await call('sheetSync', { examId: ex.id, sheetHeader: sheetHeader(ex), sheetRows: S.results.map((x) => sheetRow(ex, x)) }); } catch (x) { toast('ส่งคะแนนเดิมไปชีตไม่สำเร็จ: ' + x.message, 'bad'); } }
+        paneResults();
+      } catch (x) { $('#she', m).textContent = x.message; }
+    };
+  } });
+}
+
 function rosterDialog() {
   const ex = S.exam;
-  const txt = ex.roster.map((s) => `${s.id}\t${s.name}`).join('\n');
-  modal(`<h2>รายชื่อนักเรียน</h2><p class="hint" style="margin:0">คัดลอกจาก Excel 2 คอลัมน์ (เลขประจำตัว, ชื่อ-สกุล) แล้ววาง หนึ่งคนต่อหนึ่งบรรทัด</p>
-    <textarea class="in" id="rt" rows="12" style="margin-top:12px;font-family:ui-monospace,monospace;font-size:14px" placeholder="12345	ด.ช.สมชาย ใจดี&#10;12346	ด.ญ.สมหญิง รักเรียน">${esc(txt)}</textarea>
+  const txt = ex.roster.map((s) => `${s.no || ''}\t${s.id}\t${s.name}`).join('\n');
+  modal(`<h2>รายชื่อนักเรียน</h2><p class="hint" style="margin:0">คัดลอกจาก Excel 3 คอลัมน์ <b>เลขที่ · เลขประจำตัว · ชื่อ-สกุล</b> (หรือ 2 คอลัมน์ เลขประจำตัว · ชื่อ-สกุล) แล้ววาง หนึ่งคนต่อหนึ่งบรรทัด${ex.sheet ? ' · บันทึกแล้วจะอัปเดตลง Google Sheet ด้วย' : ''}</p>
+    <textarea class="in" id="rt" rows="12" style="margin-top:12px;font-family:ui-monospace,monospace;font-size:14px" placeholder="1	12345	ด.ช.สมชาย ใจดี&#10;2	12346	ด.ญ.สมหญิง รักเรียน">${esc(txt)}</textarea>
     <div class="err" id="re"></div>
     <div class="modal-foot"><button class="btn" data-close="">ยกเลิก</button><button class="btn primary" id="rok">บันทึกรายชื่อ</button></div>`,
   { onOpen: (m, close) => { $('#rok', m).onclick = async () => {
     const list = [], seen = new Set();
     for (const line of $('#rt', m).value.split(/\r?\n/)) {
       const t = line.trim(); if (!t) continue;
-      const mm = t.match(/^(\d+)[\t,; ]+(.+)$/);
-      if (!mm) return ($('#re', m).textContent = `บรรทัดนี้ไม่ถูกต้อง: “${t.slice(0, 40)}” (ต้องขึ้นต้นด้วยเลขประจำตัว)`);
-      if (seen.has(mm[1])) return ($('#re', m).textContent = `เลข ${mm[1]} ซ้ำ`);
-      seen.add(mm[1]); list.push({ id: mm[1], name: mm[2].replace(/\t/g, ' ').trim().slice(0, 80) });
+      const parts = t.includes('\t') ? t.split('\t').map((x) => x.trim()) : t.split(/[,;]|\s+/).map((x) => x.trim());
+      let no = '', id, name;
+      if (parts.length >= 3 && /^\d{1,3}$/.test(parts[0]) && /^\d+$/.test(parts[1])) { no = parts[0]; id = parts[1]; name = parts.slice(2).join(' '); }
+      else if (/^\d+$/.test(parts[0])) { id = parts[0]; name = parts.slice(1).join(' '); }
+      else return ($('#re', m).textContent = `บรรทัดนี้ไม่ถูกต้อง: “${t.slice(0, 40)}” (ต้องเป็น เลขที่ · เลขประจำตัว · ชื่อ)`);
+      if (seen.has(id)) return ($('#re', m).textContent = `เลขประจำตัว ${id} ซ้ำ`);
+      seen.add(id); list.push({ no, id, name: name.replace(/\s+/g, ' ').trim().slice(0, 80) });
     }
     if (list.length > 400) return ($('#re', m).textContent = 'รายชื่อได้สูงสุด 400 คนต่อชุด');
     ex.roster = list; await save(true); close(); toast(`บันทึกรายชื่อ ${list.length} คน`, 'ok'); paneResults();
+    if (ex.sheet) { try { await call('sheetSync', { examId: ex.id, roster: list, sheetHeader: sheetHeader(ex), sheetRows: [] }); toast('อัปเดตรายชื่อลง Google Sheet แล้ว', 'ok'); } catch (x) { toast('อัปเดตรายชื่อลงชีตไม่สำเร็จ: ' + x.message, 'bad'); } }
   }; } });
 }
 
