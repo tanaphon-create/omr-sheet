@@ -300,3 +300,13 @@ table.t td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .chip-btn:hover { border-color: var(--primary-100); color: var(--primary); }
 .chip-btn[aria-pressed='true'] { background: var(--primary); border-color: var(--primary); color: #fff; }
 .chip-btn[aria-pressed='true'] b { color: rgba(255, 255, 255, .8); }
+
+/* ป้ายผลบนกล้อง */
+.cam-band { position: absolute; left: 12px; right: 12px; top: 12px; display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 14px; background: rgba(15, 18, 30, .82); color: #fff; backdrop-filter: blur(6px); animation: pop .18s; z-index: 2; }
+.cam-band.ok { background: rgba(21, 128, 61, .92); }
+.cam-band.warn { background: rgba(180, 83, 9, .92); }
+.cam-band .ic { width: 38px; height: 38px; border-radius: 50%; background: rgba(255, 255, 255, .2); display: grid; place-items: center; font-size: 22px; font-weight: 700; flex: none; }
+.cam-band .sc { font-size: 30px; font-weight: 700; line-height: 1; letter-spacing: -.02em; white-space: nowrap; }
+.cam-band .sc small { font-size: 15px; opacity: .8; font-weight: 600; }
+.cam-band .who { font-size: 14px; line-height: 1.35; min-width: 0; overflow: hidden; }
+.cam-band .who small { opacity: .85; }

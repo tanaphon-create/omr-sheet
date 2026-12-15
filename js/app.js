@@ -1,7 +1,7 @@
 // ตรวจไว — แอปหลัก
-import { call, isDemo, token } from './api.js?v=8';
-import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=8';
-import { analyze, drawOverlay, grayOf, locate } from './omr.js?v=8';
+import { call, isDemo, token } from './api.js?v=9';
+import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=9';
+import { analyze, drawOverlay, drawMarks, grayOf, locate } from './omr.js?v=9';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -824,11 +824,12 @@ async function saveResult(res) {
 function scanCamera() {
   const ex = S.exam;
   $('#scanBody').innerHTML = `<div class="scan-wrap">
-    <div class="cam" id="cam"><video id="vd" playsinline muted></video><canvas class="ov" id="ov"></canvas><div class="guide"></div>
+    <div class="cam" id="cam"><video id="vd" playsinline muted></video><canvas class="ov" id="ov"></canvas><div class="guide"></div><div class="cam-band" id="cband" hidden></div>
       <div class="cam-off" id="coff"><div><p style="margin:0 0 12px">วางกระดาษให้เห็นสี่เหลี่ยมดำครบ 4 มุม ระบบจะตรวจเองอัตโนมัติ</p><button class="btn primary" id="cst">${I.cam} เปิดกล้อง</button></div></div>
       <div class="status" id="cs" hidden><span class="spinner" style="border-color:rgba(255,255,255,.3);border-top-color:#fff"></span><span id="cst2">กำลังหากระดาษ…</span></div></div>
     <div class="stack">
       <div class="card pad stack">
+        <label class="switch"><input type="checkbox" id="snd" ${S.sound !== false ? 'checked' : ''}> เสียงและสั่นเมื่อสแกนเสร็จ</label>
         <label class="switch"><input type="checkbox" id="auto" ${S.autoSave !== false ? 'checked' : ''}> บันทึกอัตโนมัติเมื่ออ่านได้ครบ</label>
         <p class="hint" style="margin:0">เมื่อบันทึกแล้วให้เปลี่ยนกระดาษแผ่นถัดไปได้เลย · ถ้าอ่านเลขประจำตัวไม่ครบหรือฝนหลายข้อ ระบบจะให้ตรวจทานก่อน</p>
       </div>
@@ -837,9 +838,42 @@ function scanCamera() {
         <a href="#/exam/${ex.id}/results" class="btn sm" style="margin-top:10px">ดูผลคะแนน</a></div>
     </div></div>`;
   $('#auto').onchange = (e) => (S.autoSave = e.target.checked);
+  $('#snd').onchange = (e) => (S.sound = e.target.checked);
   $('#cst').onclick = startCamera;
 }
+/* ───── เสียงแจ้งผลสแกน ───── */
+let audioCtx = null;
+function unlockAudio() { try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); } catch {} }
+function beep(kind) {
+  if (S.sound === false) return;
+  try { navigator.vibrate && navigator.vibrate(kind === 'ok' ? 60 : [60, 80, 60]); } catch {}
+  if (!audioCtx) return;
+  const tones = kind === 'ok' ? [[880, 0, 0.09], [1320, 0.1, 0.12]] : [[440, 0, 0.12], [330, 0.16, 0.16]];
+  for (const [f, t, d] of tones) {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t0 = audioCtx.currentTime + t;
+    o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.25, t0 + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t0 + d);
+    o.connect(g).connect(audioCtx.destination); o.start(t0); o.stop(t0 + d + 0.02);
+  }
+}
+// ค้างภาพที่อ่านแล้ว พร้อมวง ✓/✗ ทับบนกล้อง
+function freezeMarks(v, res) {
+  const ov = $('#ov'); if (!ov) return;
+  const ctx = ov.getContext('2d');
+  ctx.drawImage(v, 0, 0, ov.width, ov.height);
+  ctx.fillStyle = 'rgba(255,255,255,.12)'; ctx.fillRect(0, 0, ov.width, ov.height);
+  drawMarks(ctx, res.H.map((x, i) => (i < 6 ? x * (ov.width / res.w) : x)), res, S.exam, hasKey() ? keyOf(res.set) : null);
+}
+function camBanner(res, state) {
+  const b = $('#cband'); if (!b) return;
+  const sm = resultSummary(res), sc = hasKey() ? `${sm.score}<small>/${sm.total}</small>` : '—';
+  const icon = state === 'saved' ? '✓' : state === 'review' ? '!' : '•';
+  b.className = 'cam-band ' + (state === 'saved' ? 'ok' : state === 'review' ? 'warn' : '');
+  b.innerHTML = `<span class="ic">${icon}</span><span class="sc">${sc}</span><span class="who"><b>${esc(res.sid || 'ไม่มีเลขประจำตัว')}</b>${sm.name ? ' · ' + esc(sm.name) : ''}${clsOf(res.sid) ? ' · ' + esc(clsOf(res.sid)) : ''}<br><small>${state === 'saved' ? 'บันทึกแล้ว' : state === 'review' ? 'ต้องตรวจทาน' : 'อ่านแล้ว'} · ถูก ${sm.right} ข้อ${res.flags && res.flags.multi ? ' · ฝนซ้ำ ' + res.flags.multi : ''}</small></span>`;
+  b.hidden = false;
+  clearTimeout(b._t); b._t = setTimeout(() => { b.hidden = true; }, 4000);
+}
 async function startCamera() {
+  unlockAudio();
   stopCamera();
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return toast('เบราว์เซอร์นี้เปิดกล้องไม่ได้ ลองใช้โหมดไฟล์ภาพ', 'bad');
   let stream;
@@ -866,9 +900,8 @@ async function startCamera() {
         const res = analyze(v, S.exam);
         if (res.ok) {
           const dup = res.sid === me.lastSid && Date.now() - me.lastAt < 8000;
-          if (!dup) { me.lastSid = res.sid; me.lastAt = Date.now(); await onCamResult(res, v); }
-          else tx.textContent = 'ตรวจแผ่นนี้แล้ว — เปลี่ยนแผ่นถัดไป';
-          me.pause = Date.now() + 1500;
+          if (!dup) { me.lastSid = res.sid; me.lastAt = Date.now(); freezeMarks(v, res); tx.textContent = 'อ่านแล้ว — กำลังบันทึก…'; await onCamResult(res, v); me.pause = Date.now() + 2600; tx.textContent = 'เปลี่ยนแผ่นถัดไปได้เลย'; }
+          else { tx.textContent = 'ตรวจแผ่นนี้แล้ว — เปลี่ยนแผ่นถัดไป'; me.pause = Date.now() + 1200; }
         }
       }
     } else { me.stable = 0; me.last = null; st.className = 'status'; tx.textContent = 'กำลังหากระดาษ… ให้เห็นสี่เหลี่ยมดำครบ 4 มุม'; }
@@ -883,10 +916,11 @@ function snapshot(src) {
 }
 async function onCamResult(res, v) {
   const shot = snapshot(v);
-  try { navigator.vibrate && navigator.vibrate(60); } catch {}
   const needReview = res.flags.sid || res.setFlag || (S.exam.idDigits && !res.sid);
+  beep(needReview || res.flags.multi ? 'warn' : 'ok');
+  camBanner(res, needReview ? 'review' : 'read');
   if (S.autoSave !== false && !needReview) {
-    try { await saveResult(res); showLast(res, shot, true); toast(`บันทึก ${res.sid || ''} แล้ว`, 'ok'); }
+    try { await saveResult(res); showLast(res, shot, true); camBanner(res, 'saved'); }
     catch (e) { handle(e); showLast(res, shot, false); }
   } else {
     if (cam) cam.pause = Date.now() + 1e9;
