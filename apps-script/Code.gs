@@ -272,3 +272,9 @@ function clean(r) {
   let w = []; try { w = (JSON.parse(r.extra || '{}').w) || []; } catch (x) {}
   return { id: r.id, examId: r.examId, sid: String(r.sid), name: r.name, set: +r.set || 0, ans: String(r.ans), score: +r.score || 0, w, created: r.created, updated: r.updated };
 }
+
+// เรียกครั้งเดียวในตัวแก้ไข (เลือกฟังก์ชันนี้ → เรียกใช้) เพื่ออนุญาตสิทธิ์ "เชื่อมต่อบริการภายนอก" ที่ใช้ตรวจบัตร Google
+function authorizeGoogleSignIn() {
+  UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=test', { muteHttpExceptions: true });
+  return 'ok';
+}
