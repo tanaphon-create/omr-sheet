@@ -33,7 +33,7 @@ const USER_RE = /^([a-z0-9._-]{3,30}|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})$/;
 function mockSheetWrite(D, examId, header, list) {
   D.sheets ||= {}; const sh = (D.sheets[examId] ||= { header: [], rows: {} });
   if (header) sh.header = header;
-  for (const x of list || []) { if (!x.sid || x.sid.includes('?')) continue; const r = (sh.rows[x.sid] ||= {}); r.no ||= x.no; r.name ||= x.name; r.values = x.values; }
+  for (const x of list || []) { if (!x.sid || x.sid.includes('?')) continue; const r = (sh.rows[x.sid] ||= {}); r.no ||= x.no; r.name ||= x.name; r.cls = x.cls || r.cls || ''; r.values = x.values; }
 }
 async function mock(p) {
   await new Promise((r) => setTimeout(r, 120 + Math.random() * 200));
@@ -47,7 +47,7 @@ async function mock(p) {
   const own = (id) => { const u = me(), e = D.exams.find((x) => x.id === id && (x.owner === u.id || isAdmin(u))); if (!e) fail('ไม่พบชุดข้อสอบนี้'); return e; };
   const user = (u) => ({ id: u.id, username: u.username, name: u.name, admin: isAdmin(u), hasPassword: !!u.h });
   const summaries = (ownerId) => D.exams.filter((e) => e.owner === ownerId).map((e) => ({ id: e.id, updated: e.updated, created: e.created,
-    title: e.data.title, n: e.data.n, subject: ((e.data.header.fields || []).find((f) => f.l === 'วิชา') || {}).v || '',
+    title: e.data.title, n: e.data.n, subject: ((e.data.header.fields || []).find((f) => f.l === 'วิชา') || {}).v || '', level: ((e.data.header.fields || []).find((f) => f.l === 'ชั้น') || {}).v || '', rooms: Array.from(new Set((e.data.roster || []).map((r) => r.cls).filter(Boolean))),
     count: D.results.filter((r) => r.examId === e.id).length }));
   const uname = String(p.username || '').trim().toLowerCase();
   switch (p.a) {
@@ -138,14 +138,14 @@ async function mock(p) {
       if (p.url && !/\/(spreadsheets\/d|folders)\//.test(p.url)) fail('ลิงก์ไม่ถูกต้อง — ใช้ลิงก์โฟลเดอร์ Google Drive หรือลิงก์ Google Sheet');
       e.data.sheet = { id: 'demo-' + e.id, url: 'https://docs.google.com/spreadsheets/', name: 'ตรวจไว — ' + e.data.title + ' (จำลอง)' };
       D.sheets[e.id] ||= { header: [], rows: {} };
-      mockSheetWrite(D, e.id, p.sheetHeader, []); (p.roster || []).forEach((r) => (D.sheets[e.id].rows[r.id] = { ...(D.sheets[e.id].rows[r.id] || {}), no: r.no, name: r.name }));
+      mockSheetWrite(D, e.id, p.sheetHeader, []); (p.roster || []).forEach((r) => (D.sheets[e.id].rows[r.id] = { ...(D.sheets[e.id].rows[r.id] || {}), no: r.no, name: r.name, cls: r.cls || '' }));
       save(); return { ok: true, sheet: e.data.sheet, note: '' };
     }
     case 'sheetUnlink': { const e = own(p.examId); delete e.data.sheet; save(); return { ok: true }; }
-    case 'sheetPullRoster': { const e = own(p.examId); const sh = D.sheets[e.id] || { rows: {} }; return { ok: true, roster: Object.entries(sh.rows).map(([id, r]) => ({ no: r.no || '', id, name: r.name || '' })) }; }
+    case 'sheetPullRoster': { const e = own(p.examId); const sh = D.sheets[e.id] || { rows: {} }; return { ok: true, roster: Object.entries(sh.rows).map(([id, r]) => ({ cls: r.cls || '', no: r.no || '', id, name: r.name || '' })) }; }
     case 'sheetSync': {
       const e = own(p.examId); D.sheets[e.id] ||= { header: [], rows: {} };
-      (p.roster || []).forEach((r) => (D.sheets[e.id].rows[r.id] = { ...(D.sheets[e.id].rows[r.id] || {}), no: r.no, name: r.name }));
+      (p.roster || []).forEach((r) => (D.sheets[e.id].rows[r.id] = { ...(D.sheets[e.id].rows[r.id] || {}), no: r.no, name: r.name, cls: r.cls || '' }));
       mockSheetWrite(D, e.id, p.sheetHeader, p.sheetRows || []); save(); return { ok: true, written: (p.sheetRows || []).length };
     }
     case 'adminSetReg': {

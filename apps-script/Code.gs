@@ -125,8 +125,9 @@ function examSummaries(ownerId) {
   rows('results').forEach((r) => { if (r.owner === ownerId) cnt[r.examId] = (cnt[r.examId] || 0) + 1; });
   return rows('exams').filter((e) => e.owner === ownerId).map((e) => {
     let d = {}; try { d = JSON.parse(e.data); } catch (x) {}
-    const f = ((d.header || {}).fields || []).find((x) => x.l === 'วิชา') || {};
-    return { id: e.id, title: e.title, n: d.n, subject: f.v || '', created: e.created, updated: e.updated, count: cnt[e.id] || 0 };
+    const fl = (d.header || {}).fields || [], f = fl.find((x) => x.l === 'วิชา') || {}, lv = fl.find((x) => x.l === 'ชั้น') || {};
+    const rooms = Array.from(new Set((d.roster || []).map((r) => r.cls).filter(Boolean)));
+    return { id: e.id, title: e.title, n: d.n, subject: f.v || '', level: lv.v || '', rooms, created: e.created, updated: e.updated, count: cnt[e.id] || 0 };
   });
 }
 
@@ -310,9 +311,8 @@ function run(p) {
         if (/@/.test(em)) { try { file.addEditor(em); } catch (x) { note = 'สร้างชีตแล้ว แต่แชร์ให้ ' + em + ' ไม่ได้ (อาจติดนโยบายโดเมน) — เปิดผ่านโฟลเดอร์ของคุณ หรือให้ผู้ดูแลแชร์ให้'; } }
         else note = 'บัญชีนี้ไม่ใช่อีเมล จึงแชร์ชีตให้อัตโนมัติไม่ได้ — ใช้ลิงก์โฟลเดอร์ของคุณเองที่แชร์ให้ระบบ';
       }
-      const tab = scoreTab(ss);
-      if (p.sheetHeader) writeHeader(tab, p.sheetHeader);
-      if (p.roster && p.roster.length) writeRoster(tab, p.roster);
+      if (p.roster && p.roster.length) writeRoster(ss, p.roster, p.sheetHeader);
+      else if (p.sheetHeader) writeHeader(scoreTab(ss, ''), p.sheetHeader);
       d.sheet = { id: ss.getId(), url: ss.getUrl(), name: ss.getName() };
       put('exams', { id: e.id, owner: e.owner, title: e.title, data: JSON.stringify(d), created: e.created, updated: now() }, e._row);
       return { ok: true, sheet: d.sheet, note };
@@ -326,14 +326,18 @@ function run(p) {
     case 'sheetPullRoster': {
       const e = examFor(auth(p), p.examId), d = JSON.parse(e.data);
       if (!d.sheet) fail('ยังไม่ได้เชื่อม Google Sheet');
-      const tab = scoreTab(SpreadsheetApp.openById(d.sheet.id)), last = tab.getLastRow();
-      if (last < 2) return { ok: true, roster: [] };
-      const v = tab.getRange(2, 1, last - 1, 3).getDisplayValues();
-      return { ok: true, roster: v.filter((r) => String(r[1]).trim()).map((r) => ({ no: String(r[0]).trim(), id: String(r[1]).trim(), name: String(r[2]).trim() })) };
+      const out = [];
+      SpreadsheetApp.openById(d.sheet.id).getSheets().forEach((sh) => {
+        const last = sh.getLastRow();
+        if (last < 2 || String(sh.getRange(1, 2).getDisplayValue()).trim() !== 'เลขประจำตัว') return;
+        const cls = sh.getName() === 'คะแนน' ? '' : sh.getName();
+        sh.getRange(2, 1, last - 1, 3).getDisplayValues().forEach((r) => { if (String(r[1]).trim()) out.push({ cls, no: String(r[0]).trim(), id: String(r[1]).trim(), name: String(r[2]).trim() }); });
+      });
+      return { ok: true, roster: out };
     }
     case 'sheetSync': {
       const e = examFor(auth(p), p.examId);
-      if (p.roster && p.roster.length) { const d = JSON.parse(e.data); if (d.sheet) writeRoster(scoreTab(SpreadsheetApp.openById(d.sheet.id)), p.roster); }
+      if (p.roster && p.roster.length) { const d = JSON.parse(e.data); if (d.sheet) writeRoster(SpreadsheetApp.openById(d.sheet.id), p.roster, p.sheetHeader); }
       const n = writeSheetRows(e, p.sheetHeader, p.sheetRows || []);
       return { ok: true, written: n };
     }
@@ -356,13 +360,16 @@ function serviceEmail() {
   try { const e = Session.getEffectiveUser().getEmail(); if (e) return e; } catch (x) {}
   return P.getProperty('SERVICE_EMAIL') || ADMINS[0];
 }
-// แท็บ "คะแนน": A เลขที่ · B เลขประจำตัว · C ชื่อ-สกุล · D… คะแนน (หัวตารางส่งมาจากหน้าเว็บ)
-function scoreTab(ss) {
-  let sh = ss.getSheetByName('คะแนน');
+// แท็บละห้อง (ชื่อแท็บ = ห้อง เช่น ม.5/1; ไม่ระบุห้อง → แท็บ "คะแนน")
+// A เลขที่ · B เลขประจำตัว · C ชื่อ-สกุล · D… คะแนน (หัวตารางส่งมาจากหน้าเว็บ)
+const tabName = (cls) => String(cls || '').replace(/[\[\]*?:\\]/g, '-').trim().slice(0, 90) || 'คะแนน';
+function scoreTab(ss, cls) {
+  const name = tabName(cls);
+  let sh = ss.getSheetByName(name);
   if (!sh) {
     const first = ss.getSheets()[0];
-    if (ss.getSheets().length === 1 && first.getLastRow() === 0) { sh = first; sh.setName('คะแนน'); }
-    else sh = ss.insertSheet('คะแนน', 0);
+    if (ss.getSheets().length === 1 && first.getLastRow() === 0 && /^(Sheet1|แผ่น1|ชีต1|คะแนน)$/.test(first.getName())) { sh = first; sh.setName(name); }
+    else sh = ss.insertSheet(name, ss.getSheets().length);
     sh.getRange('A:B').setNumberFormat('@');
     sh.setFrozenRows(1); sh.setFrozenColumns(3);
     sh.setColumnWidth(3, 220);
@@ -381,34 +388,44 @@ function rowIndexBySid(sh) {
   if (last >= 2) sh.getRange(2, 2, last - 1, 1).getDisplayValues().forEach((r, i) => { const k = String(r[0]).trim(); if (k && !map[k]) map[k] = i + 2; });
   return map;
 }
-function writeRoster(sh, roster) {
-  const idx = rowIndexBySid(sh);
-  let next = Math.max(sh.getLastRow() + 1, 2);
-  roster.slice(0, 500).forEach((s) => {
-    const sid = String(s.id || '').trim(); if (!sid) return;
-    const r = idx[sid] || (idx[sid] = next++);
-    sh.getRange(r, 1, 1, 3).setNumberFormat('@').setValues([[String(s.no || ''), sid, String(s.name || '')]]);
+function groupBy(list, f) { const g = {}; list.forEach((x) => { const k = f(x); (g[k] = g[k] || []).push(x); }); return g; }
+function writeRoster(ss, roster, header) {
+  const groups = groupBy(roster.slice(0, 1500).filter((s) => String(s.id || '').trim()), (s) => tabName(s.cls));
+  Object.keys(groups).forEach((name) => {
+    const sh = scoreTab(ss, name === 'คะแนน' ? '' : name);
+    if (header) writeHeader(sh, header);
+    const idx = rowIndexBySid(sh);
+    let next = Math.max(sh.getLastRow() + 1, 2);
+    groups[name].sort((a, b) => (+a.no || 999) - (+b.no || 999)).forEach((s) => {
+      const sid = String(s.id).trim(), r = idx[sid] || (idx[sid] = next++);
+      sh.getRange(r, 1, 1, 3).setNumberFormat('@').setValues([[String(s.no || ''), sid, String(s.name || '')]]);
+    });
   });
 }
 function writeSheetRows(e, header, list) {
   const d = JSON.parse(e.data);
   if (!d.sheet || !list || !list.length) return 0;
-  const sh = scoreTab(SpreadsheetApp.openById(d.sheet.id));
-  if (header) writeHeader(sh, header);
-  const idx = rowIndexBySid(sh);
-  let next = Math.max(sh.getLastRow() + 1, 2), n = 0;
-  list.slice(0, 500).forEach((x) => {
-    const sid = String(x.sid || '').trim(); if (!sid || sid.indexOf('?') >= 0) return;
-    let r = idx[sid];
-    if (!r) { r = idx[sid] = next++; sh.getRange(r, 1, 1, 3).setNumberFormat('@').setValues([[String(x.no || ''), sid, String(x.name || '')]]); }
-    else {
-      const cur = sh.getRange(r, 1, 1, 3).getDisplayValues()[0];
-      if (!cur[0] && x.no) sh.getRange(r, 1).setNumberFormat('@').setValue(String(x.no));
-      if (!cur[2] && x.name) sh.getRange(r, 3).setValue(String(x.name));
-    }
-    const vals = (x.values || []).slice(0, 77);
-    if (vals.length) sh.getRange(r, 4, 1, vals.length).setValues([vals]);
-    n++;
+  const ss = SpreadsheetApp.openById(d.sheet.id);
+  const groups = groupBy(list.slice(0, 1500).filter((x) => { const k = String(x.sid || '').trim(); return k && k.indexOf('?') < 0; }), (x) => tabName(x.cls));
+  let n = 0;
+  Object.keys(groups).forEach((name) => {
+    const sh = scoreTab(ss, name === 'คะแนน' ? '' : name);
+    if (header) writeHeader(sh, header);
+    const idx = rowIndexBySid(sh);
+    let next = Math.max(sh.getLastRow() + 1, 2);
+    groups[name].forEach((x) => {
+      const sid = String(x.sid).trim();
+      let r = idx[sid];
+      if (!r) { r = idx[sid] = next++; sh.getRange(r, 1, 1, 3).setNumberFormat('@').setValues([[String(x.no || ''), sid, String(x.name || '')]]); }
+      else {
+        const cur = sh.getRange(r, 1, 1, 3).getDisplayValues()[0];
+        if (!cur[0] && x.no) sh.getRange(r, 1).setNumberFormat('@').setValue(String(x.no));
+        if (!cur[2] && x.name) sh.getRange(r, 3).setValue(String(x.name));
+      }
+      const vals = (x.values || []).slice(0, 77);
+      if (vals.length) sh.getRange(r, 4, 1, vals.length).setValues([vals]);
+      n++;
+    });
   });
   return n;
 }

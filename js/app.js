@@ -1,7 +1,7 @@
 // ตรวจไว — แอปหลัก
-import { call, isDemo, token } from './api.js?v=7';
-import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=7';
-import { analyze, drawOverlay, grayOf, locate } from './omr.js?v=7';
+import { call, isDemo, token } from './api.js?v=8';
+import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=8';
+import { analyze, drawOverlay, grayOf, locate } from './omr.js?v=8';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -240,10 +240,13 @@ async function viewHome() {
       <div class="card stat"><b>${exams.filter((e) => e.count).length}</b><span>ชุดที่มีผลคะแนน</span></div>
     </div>
     <div class="section-title"><h2 style="font-size:18px">ชุดข้อสอบของฉัน</h2>
-      ${exams.length > 3 ? '<input class="in" id="q" type="search" placeholder="ค้นหาชื่อชุด/วิชา" style="max-width:260px" aria-label="ค้นหาชุดข้อสอบ">' : ''}</div>
+      ${exams.length > 3 ? '<input class="in" id="q" type="search" placeholder="ค้นหาชื่อชุด/วิชา/ห้อง" style="max-width:260px" aria-label="ค้นหาชุดข้อสอบ">' : ''}</div>
+    ${subjects.length > 1 ? `<div class="room-bar" id="subj" role="group" aria-label="กรองตามวิชา"><span class="hint">วิชา:</span><button class="chip-btn" data-s="" aria-pressed="true">ทั้งหมด</button>${subjects.map((x) => `<button class="chip-btn" data-s="${esc(x)}" aria-pressed="false">${esc(x)}</button>`).join('')}</div>` : ''}
     <div id="list"></div>`;
-  const draw = (q = '') => {
-    const list = exams.filter((e) => !q || (e.title + ' ' + e.subject).toLowerCase().includes(q.toLowerCase()));
+  const subjects = Array.from(new Set(exams.map((e) => e.subject).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'th'));
+  let subj = '';
+  const draw = (q = ($('#q') && $('#q').value) || '') => {
+    const list = exams.filter((e) => (!subj || e.subject === subj) && (!q || (e.title + ' ' + e.subject + ' ' + (e.level || '') + ' ' + (e.rooms || []).join(' ')).toLowerCase().includes(q.toLowerCase())));
     $('#list').innerHTML = !exams.length
       ? `<div class="card empty">${mini}<h3>ยังไม่มีชุดข้อสอบ</h3><p>เริ่มจากสร้างกระดาษคำตอบชุดแรก กำหนดหัวกระดาษและจำนวนข้อได้เอง</p><button class="btn primary" id="new2">${I.plus} สร้างกระดาษคำตอบ</button></div>`
       : !list.length ? '<div class="card empty"><h3>ไม่พบชุดที่ค้นหา</h3></div>'
@@ -251,7 +254,8 @@ async function viewHome() {
         <article class="card exam-card" data-id="${esc(e.id)}" tabindex="0" role="link" aria-label="เปิด ${esc(e.title)}">
           <div class="exam-thumb">${mini}</div>
           <h3>${esc(e.title)}</h3>
-          <div class="meta"><span>${e.n || 0} ข้อ</span>${e.subject ? `<span>${esc(e.subject)}</span>` : ''}<span>แก้ไข ${fmtDate(e.updated)}</span></div>
+          <div class="meta"><span>${e.n || 0} ข้อ</span>${e.subject ? `<span>${esc(e.subject)}</span>` : ''}${e.level ? `<span>${esc(e.level)}</span>` : ''}<span>แก้ไข ${fmtDate(e.updated)}</span></div>
+          ${e.rooms && e.rooms.length ? `<div class="meta">${e.rooms.slice(0, 6).map((c) => `<span class="badge">${esc(c)}</span>`).join('')}${e.rooms.length > 6 ? `<span class="hint">+${e.rooms.length - 6}</span>` : ''}</div>` : ''}
           <div class="row" style="justify-content:space-between">
             ${e.count ? `<span class="badge ok">ตรวจแล้ว ${e.count} แผ่น</span>` : '<span class="badge">ยังไม่ได้ตรวจ</span>'}
             <span class="row" style="gap:2px">
@@ -264,6 +268,7 @@ async function viewHome() {
   draw();
   $('#new').onclick = createDialog;
   if ($('#q')) $('#q').oninput = (e) => draw(e.target.value);
+  if ($('#subj')) $('#subj').onclick = (e) => { const b = e.target.closest('[data-s]'); if (!b) return; subj = b.dataset.s; $$('#subj [data-s]').forEach((x) => x.setAttribute('aria-pressed', x === b)); draw(); };
   $('#list').onclick = async (e) => {
     const del = e.target.closest('[data-del]'), dup = e.target.closest('[data-dup]'), card = e.target.closest('[data-id]');
     if (del) {
@@ -1066,7 +1071,13 @@ function paneResults() {
   S.sort = S.sort || { k: 'sid', d: 1 };
   const WR = ex.written && ex.written.on && ex.written.items.length;
   const hasNo = ex.roster.some((x) => x.no);
-  const rows = S.results.map((r) => { const sc = score(ex, r.ans, r.set), wt = WR ? sumW(r.w) : 0; return { ...r, no: noOf(r.sid), name: r.name || nameOf(r.sid), mc: sc.score, wt, sc: +(sc.score + wt).toFixed(2), right: sc.right, per: sc.per }; });
+  const rowsAll = S.results.map((r) => { const sc = score(ex, r.ans, r.set), wt = WR ? sumW(r.w) : 0; return { ...r, cls: clsOf(r.sid), no: noOf(r.sid), name: r.name || nameOf(r.sid), mc: sc.score, wt, sc: +(sc.score + wt).toFixed(2), right: sc.right, per: sc.per }; });
+  const rooms = roomsOf(ex), hasNone = rowsAll.some((r) => !r.cls) && rooms.length > 0;
+  if (S.roomFor !== ex.id) { S.room = ''; S.roomFor = ex.id; }
+  if (S.room && S.room !== '__none' && !rooms.includes(S.room)) S.room = '';
+  const inRoom = (c) => !S.room || (S.room === '__none' ? !c : c === S.room);
+  const rows = rowsAll.filter((r) => inRoom(r.cls)), rosterIn = ex.roster.filter((x) => inRoom(x.cls || ''));
+  const showCls = rooms.length > 1 && !S.room;
   const total = +(totalPoints(ex) + (WR ? writtenTotal(ex) : 0)).toFixed(2), n = rows.length;
   const scores = rows.map((r) => r.sc), mean = n ? scores.reduce((a, b) => a + b, 0) / n : 0;
   const sd = n > 1 ? Math.sqrt(scores.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1)) : 0;
@@ -1074,10 +1085,14 @@ function paneResults() {
   const bins = 10, hist = Array(bins).fill(0);
   scores.forEach((s) => hist[Math.min(bins - 1, Math.floor((s / (total || 1)) * bins))]++);
   const hmax = Math.max(1, ...hist);
-  const notYet = ex.roster.filter((s) => !rows.some((r) => r.sid === s.id));
+  const notYet = rosterIn.filter((s) => !rows.some((r) => r.sid === s.id));
   $('#pane').innerHTML = `
+    ${rooms.length ? `<div class="room-bar" role="group" aria-label="เลือกห้อง"><span class="hint">ห้อง:</span>
+      <button class="chip-btn" data-room="" aria-pressed="${!S.room}">ทั้งหมด <b>${rowsAll.length}</b></button>
+      ${rooms.map((c) => `<button class="chip-btn" data-room="${esc(c)}" aria-pressed="${S.room === c}">${esc(c)} <b>${rowsAll.filter((r) => r.cls === c).length}/${ex.roster.filter((x) => x.cls === c).length}</b></button>`).join('')}
+      ${hasNone ? `<button class="chip-btn" data-room="__none" aria-pressed="${S.room === '__none'}">ไม่อยู่ในรายชื่อ <b>${rowsAll.filter((r) => !r.cls).length}</b></button>` : ''}</div>` : ''}
     <div class="stats">
-      <div class="card stat"><b>${n}</b><span>ตรวจแล้ว${ex.roster.length ? ` / ${ex.roster.length} คน` : ' (แผ่น)'}</span></div>
+      <div class="card stat"><b>${n}</b><span>ตรวจแล้ว${rosterIn.length ? ` / ${rosterIn.length} คน` : ' (แผ่น)'}${S.room && S.room !== '__none' ? ' · ' + esc(S.room) : ''}</span></div>
       <div class="card stat"><b>${f1(mean)}</b><span>คะแนนเฉลี่ย (เต็ม ${total})</span></div>
       <div class="card stat"><b>${n ? f1(Math.max(...scores)) : '–'}</b><span>สูงสุด</span></div>
       <div class="card stat"><b>${n ? f1(Math.min(...scores)) : '–'}</b><span>ต่ำสุด</span></div>
@@ -1090,7 +1105,7 @@ function paneResults() {
           <div class="row"><input class="in" id="rq" type="search" placeholder="ค้นหาเลข/ชื่อ" style="max-width:180px;min-height:36px" aria-label="ค้นหา">
           ${WR ? `<button class="btn sm primary" id="wsc">${I.edit} กรอกคะแนนข้อเขียน</button>` : ''}<button class="btn sm" id="csv" ${n ? '' : 'disabled'}>${I.dl} ส่งออก Excel (CSV)</button></div></div>
         <div class="table-wrap"><table class="t"><thead><tr>
-          ${[...(hasNo ? [['no', 'เลขที่']] : []), ['sid', 'เลขประจำตัว'], ['name', 'ชื่อ-สกุล'], ...(setCount(ex) > 1 ? [['set', 'ชุด']] : []), ...(WR ? [['mc', 'ปรนัย'], ['wt', 'ข้อเขียน'], ['sc', 'รวม']] : [['sc', 'คะแนน']]), ['pct', '%']].map(([k, l]) => `<th${['sc', 'pct', 'mc', 'wt'].includes(k) ? ' class="num"' : ''}><button data-sort="${k}">${l}${S.sort.k === k ? (S.sort.d > 0 ? ' ▲' : ' ▼') : ''}</button></th>`).join('')}
+          ${[...(showCls ? [['cls', 'ห้อง']] : []), ...(hasNo ? [['no', 'เลขที่']] : []), ['sid', 'เลขประจำตัว'], ['name', 'ชื่อ-สกุล'], ...(setCount(ex) > 1 ? [['set', 'ชุด']] : []), ...(WR ? [['mc', 'ปรนัย'], ['wt', 'ข้อเขียน'], ['sc', 'รวม']] : [['sc', 'คะแนน']]), ['pct', '%']].map(([k, l]) => `<th${['sc', 'pct', 'mc', 'wt'].includes(k) ? ' class="num"' : ''}><button data-sort="${k}">${l}${S.sort.k === k ? (S.sort.d > 0 ? ' ▲' : ' ▼') : ''}</button></th>`).join('')}
           <th><span class="sr">จัดการ</span></th></tr></thead><tbody id="tb"></tbody></table></div>
       </div>
       <div class="stack">
@@ -1111,13 +1126,14 @@ function paneResults() {
     const list = rows.filter((r) => !q || (r.sid + ' ' + r.name).toLowerCase().includes(q)).map((r) => ({ ...r, pct: total ? r.sc / total : 0 }));
     const { k, d } = S.sort;
     list.sort((a, b) => (typeof a[k] === 'number' ? a[k] - b[k] : String(a[k] || '').localeCompare(String(b[k] || ''), 'th', { numeric: true })) * d);
-    $('#tb').innerHTML = list.length ? list.map((r) => `<tr>${hasNo ? `<td>${esc(r.no)}</td>` : ''}<td><b>${esc(r.sid || '—')}</b></td><td>${esc(r.name || '')}</td>${setCount(ex) > 1 ? `<td>${L[r.set] || ''}</td>` : ''}
+    $('#tb').innerHTML = list.length ? list.map((r) => `<tr>${showCls ? `<td>${esc(r.cls || '—')}</td>` : ''}${hasNo ? `<td>${esc(r.no)}</td>` : ''}<td><b>${esc(r.sid || '—')}</b></td><td>${esc(r.name || '')}</td>${setCount(ex) > 1 ? `<td>${L[r.set] || ''}</td>` : ''}
       ${WR ? `<td class="num">${f1(r.mc)}</td><td class="num">${Array.isArray(r.w) && r.w.some((v) => v !== '' && v != null) ? f1(r.wt) : '<span class="hint">–</span>'}</td>` : ''}<td class="num"><b>${f1(r.sc)}</b></td><td class="num"><div class="bar-cell"><div class="bar"><i style="width:${r.pct * 100}%;background:${r.pct >= 0.5 ? 'var(--ok)' : 'var(--bad)'}"></i></div>${Math.round(r.pct * 100)}</div></td>
       <td style="text-align:right"><button class="btn ghost sm icon" data-ed="${esc(r.id)}" aria-label="แก้ไข ${esc(r.sid)}">${I.edit}</button><button class="btn ghost sm icon danger" data-rm="${esc(r.id)}" aria-label="ลบ ${esc(r.sid)}">${I.trash}</button></td></tr>`).join('')
       : `<tr><td colspan="10" class="hint" style="text-align:center;padding:28px">${n ? 'ไม่พบรายการที่ค้นหา' : `ยังไม่มีผลคะแนน — <a href="#/exam/${ex.id}/scan">เริ่มตรวจ</a>`}</td></tr>`;
   };
   draw();
   $('#rq').oninput = draw;
+  $$('.room-bar [data-room]').forEach((b) => (b.onclick = () => { S.room = b.dataset.room; if (S.room) S.sort = { k: hasNo ? 'no' : 'sid', d: 1 }; paneResults(); }));
   $$('[data-sort]').forEach((b) => (b.onclick = () => { const k = b.dataset.sort; S.sort = { k, d: S.sort.k === k ? -S.sort.d : ['sc', 'pct', 'mc', 'wt'].includes(k) ? -1 : 1 }; paneResults(); }));
   $('#tb').onclick = async (e) => {
     const ed = e.target.closest('[data-ed]'), rm = e.target.closest('[data-rm]');
@@ -1133,13 +1149,13 @@ function paneResults() {
   };
   $('#csv').onclick = () => {
     const wItems = WR ? ex.written.items : [];
-    const head = ['เลขที่', 'เลขประจำตัว', 'ชื่อ-สกุล', ...(setCount(ex) > 1 ? ['ชุด'] : []), ...(WR ? ['ปรนัย', ...wItems.map((it) => `ข้อเขียน ${it.l} (${it.max})`), 'ข้อเขียนรวม'] : []), WR ? 'รวม' : 'คะแนน', 'คะแนนเต็ม', 'ร้อยละ', 'ถูก(ข้อ)', ...Array.from({ length: ex.n }, (_, q) => `ข้อ${q + 1}`)];
-    const lines = [head, ...rows.sort((a, b) => String(a.sid).localeCompare(String(b.sid), 'th', { numeric: true })).map((r) => [
-      r.no, r.sid, r.name, ...(setCount(ex) > 1 ? [L[r.set]] : []), ...(WR ? [r.mc, ...wItems.map((_, i) => (Array.isArray(r.w) ? r.w[i] ?? '' : '')), r.wt] : []), r.sc, total, total ? Math.round((r.sc / total) * 10000) / 100 : 0, r.right,
+    const head = ['ห้อง', 'เลขที่', 'เลขประจำตัว', 'ชื่อ-สกุล', ...(setCount(ex) > 1 ? ['ชุด'] : []), ...(WR ? ['ปรนัย', ...wItems.map((it) => `ข้อเขียน ${it.l} (${it.max})`), 'ข้อเขียนรวม'] : []), WR ? 'รวม' : 'คะแนน', 'คะแนนเต็ม', 'ร้อยละ', 'ถูก(ข้อ)', ...Array.from({ length: ex.n }, (_, q) => `ข้อ${q + 1}`)];
+    const lines = [head, ...rows.sort((a, b) => String(a.cls).localeCompare(String(b.cls), 'th', { numeric: true }) || (+a.no || 999) - (+b.no || 999) || String(a.sid).localeCompare(String(b.sid), 'th', { numeric: true })).map((r) => [
+      r.cls, r.no, r.sid, r.name, ...(setCount(ex) > 1 ? [L[r.set]] : []), ...(WR ? [r.mc, ...wItems.map((_, i) => (Array.isArray(r.w) ? r.w[i] ?? '' : '')), r.wt] : []), r.sc, total, total ? Math.round((r.sc / total) * 10000) / 100 : 0, r.right,
       ...Array.from({ length: ex.n }, (_, q) => { const a = (r.ans || '')[q] || '-'; return a === '-' ? '' : a === '*' ? 'ซ้ำ' : L[+a]; })])];
     const csv = '﻿' + lines.map((l) => l.map((v) => { const s = String(v ?? ''); return /^[0-9]+$/.test(s) && s.startsWith('0') ? `="${s}"` : /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }).join(',')).join('\r\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-    a.download = `${ex.title.replace(/[\\/:*?"<>|]/g, '_')} - คะแนน.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    a.download = `${ex.title}${S.room && S.room !== '__none' ? ' ' + S.room : ''} - คะแนน.csv`.replace(/[\\/:*?"<>|]/g, '_'); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
   $('#ros').onclick = rosterDialog;
   bindSheetCard();
@@ -1210,6 +1226,8 @@ function writtenDialog() {
 
 /* ───── Google Sheet ของชุดข้อสอบ ───── */
 const noOf = (sid) => { const r = S.exam.roster.find((x) => x.id === sid); return r ? r.no || '' : ''; };
+const clsOf = (sid) => { const r = S.exam.roster.find((x) => x.id === sid); return r ? r.cls || '' : ''; };
+const roomsOf = (ex) => Array.from(new Set(ex.roster.map((x) => x.cls).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'th', { numeric: true }));
 function sheetHeader(ex) {
   const WR = ex.written && ex.written.on && ex.written.items.length;
   const total = +(totalPoints(ex) + (WR ? writtenTotal(ex) : 0)).toFixed(2);
@@ -1226,7 +1244,7 @@ function sheetRow(ex, r) {
   const vals = [...(setCount(ex) > 1 ? [scanned ? L[r.set] || '' : ''] : []), scanned ? sc.score : '',
     ...(WR ? [...ex.written.items.map((_, i) => (w[i] === '' || w[i] == null ? '' : +w[i])), w.some((v) => v !== '' && v != null) ? wt : ''] : []),
     sum, total ? Math.round((sum / total) * 10000) / 100 : 0, new Date().toLocaleString('th-TH')];
-  return { sid: r.sid, name: r.name || nameOf(r.sid), no: noOf(r.sid), values: vals };
+  return { sid: r.sid, name: r.name || nameOf(r.sid), no: noOf(r.sid), cls: clsOf(r.sid), values: vals };
 }
 // แนบข้อมูลลงชีตไปกับการบันทึกผล (ถ้าเชื่อมชีตไว้)
 function sheetExtras(rows) {
@@ -1254,7 +1272,7 @@ function bindSheetCard() {
     try {
       const r = await busy(e.currentTarget, () => call('sheetPullRoster', { examId: ex.id }));
       if (!r.roster.length) return toast('ในชีตยังไม่มีรายชื่อ (คอลัมน์ B เลขประจำตัว)', 'bad');
-      ex.roster = r.roster.slice(0, 400); await save(true); toast(`ดึงรายชื่อ ${ex.roster.length} คนจากชีตแล้ว`, 'ok'); paneResults();
+      ex.roster = r.roster.slice(0, 500); await save(true); toast(`ดึงรายชื่อ ${ex.roster.length} คนจากชีตแล้ว`, 'ok'); paneResults();
     } catch (x) { handle(x); }
   };
   if ($('#shSync')) $('#shSync').onclick = async (e) => {
@@ -1306,29 +1324,63 @@ async function sheetDialog() {
   } });
 }
 
-function rosterDialog() {
+async function rosterDialog() {
   const ex = S.exam;
-  const txt = ex.roster.map((s) => `${s.no || ''}\t${s.id}\t${s.name}`).join('\n');
-  modal(`<h2>รายชื่อนักเรียน</h2><p class="hint" style="margin:0">คัดลอกจาก Excel 3 คอลัมน์ <b>เลขที่ · เลขประจำตัว · ชื่อ-สกุล</b> (หรือ 2 คอลัมน์ เลขประจำตัว · ชื่อ-สกุล) แล้ววาง หนึ่งคนต่อหนึ่งบรรทัด${ex.sheet ? ' · บันทึกแล้วจะอัปเดตลง Google Sheet ด้วย' : ''}</p>
-    <textarea class="in" id="rt" rows="12" style="margin-top:12px;font-family:ui-monospace,monospace;font-size:14px" placeholder="1	12345	ด.ช.สมชาย ใจดี&#10;2	12346	ด.ญ.สมหญิง รักเรียน">${esc(txt)}</textarea>
+  let others = [];
+  try { others = (await call('listExams')).exams.filter((x) => x.id !== ex.id); } catch {}
+  const toText = (list) => list.map((x) => [x.cls || '', x.no || '', x.id, x.name].join('\t')).join('\n');
+  const summary = (list) => {
+    const g = {}; list.forEach((x) => (g[x.cls || '(ไม่ระบุห้อง)'] = (g[x.cls || '(ไม่ระบุห้อง)'] || 0) + 1));
+    return Object.entries(g).sort((a, b) => a[0].localeCompare(b[0], 'th', { numeric: true })).map(([k, v]) => `<span class="badge">${esc(k)} · ${v} คน</span>`).join(' ') || '<span class="hint">ยังไม่มีรายชื่อ</span>';
+  };
+  modal(`<h2>รายชื่อนักเรียน</h2>
+    <p class="hint" style="margin:0">หนึ่งคนต่อบรรทัด คั่นด้วย Tab (คัดลอกจาก Excel ได้เลย): <b>ห้อง · เลขที่ · เลขประจำตัว · ชื่อ-สกุล</b>
+      — หรือวางแค่ <b>เลขที่ · เลขประจำตัว · ชื่อ</b> แล้วใส่ชื่อห้องในช่องด้านล่าง${ex.sheet ? ' · บันทึกแล้วอัปเดตลง Google Sheet (แยกแท็บตามห้อง)' : ''}</p>
+    <div class="grid2" style="margin-top:12px">
+      <label class="f">ห้องสำหรับบรรทัดที่ไม่ได้ระบุห้อง<input class="in" id="rcls" placeholder="เช่น ม.5/1" maxlength="30"></label>
+      <label class="f">คัดลอกรายชื่อจากชุดข้อสอบอื่น<select class="in" id="rcopy"><option value="">— เลือกชุด —</option>${others.map((o) => `<option value="${esc(o.id)}">${esc(o.title)}${o.rooms && o.rooms.length ? ' (' + esc(o.rooms.join(', ')) + ')' : ''}</option>`).join('')}</select></label>
+    </div>
+    <textarea class="in" id="rt" rows="12" style="margin-top:12px;font-family:ui-monospace,monospace;font-size:14px" placeholder="ม.5/1	1	12345	ด.ช.สมชาย ใจดี&#10;ม.5/1	2	12346	ด.ญ.สมหญิง รักเรียน&#10;ม.5/2	1	12401	ด.ช.มานะ ขยันเรียน">${esc(toText(ex.roster))}</textarea>
+    <div id="rsum" style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"></div>
     <div class="err" id="re"></div>
     <div class="modal-foot"><button class="btn" data-close="">ยกเลิก</button><button class="btn primary" id="rok">บันทึกรายชื่อ</button></div>`,
-  { onOpen: (m, close) => { $('#rok', m).onclick = async () => {
-    const list = [], seen = new Set();
-    for (const line of $('#rt', m).value.split(/\r?\n/)) {
-      const t = line.trim(); if (!t) continue;
-      const parts = t.includes('\t') ? t.split('\t').map((x) => x.trim()) : t.split(/[,;]|\s+/).map((x) => x.trim());
-      let no = '', id, name;
-      if (parts.length >= 3 && /^\d{1,3}$/.test(parts[0]) && /^\d+$/.test(parts[1])) { no = parts[0]; id = parts[1]; name = parts.slice(2).join(' '); }
-      else if (/^\d+$/.test(parts[0])) { id = parts[0]; name = parts.slice(1).join(' '); }
-      else return ($('#re', m).textContent = `บรรทัดนี้ไม่ถูกต้อง: “${t.slice(0, 40)}” (ต้องเป็น เลขที่ · เลขประจำตัว · ชื่อ)`);
-      if (seen.has(id)) return ($('#re', m).textContent = `เลขประจำตัว ${id} ซ้ำ`);
-      seen.add(id); list.push({ no, id, name: name.replace(/\s+/g, ' ').trim().slice(0, 80) });
-    }
-    if (list.length > 400) return ($('#re', m).textContent = 'รายชื่อได้สูงสุด 400 คนต่อชุด');
-    ex.roster = list; await save(true); close(); toast(`บันทึกรายชื่อ ${list.length} คน`, 'ok'); paneResults();
-    if (ex.sheet) { try { await call('sheetSync', { examId: ex.id, roster: list, sheetHeader: sheetHeader(ex), sheetRows: [] }); toast('อัปเดตรายชื่อลง Google Sheet แล้ว', 'ok'); } catch (x) { toast('อัปเดตรายชื่อลงชีตไม่สำเร็จ: ' + x.message, 'bad'); } }
-  }; } });
+  { wide: true, onOpen: (m, close) => {
+    const parse = () => {
+      const list = [], seen = new Set(), def = $('#rcls', m).value.trim();
+      for (const line of $('#rt', m).value.split(/\r?\n/)) {
+        const t = line.trim(); if (!t) continue;
+        const f = (t.includes('\t') ? t.split('\t') : t.split(/\s*[,;]\s*|\s{2,}/)).map((x) => x.trim());
+        let cls = def, no = '', id, name;
+        const num = (x) => /^\d+$/.test(x || '');
+        if (f.length >= 4 && !num(f[0]) && num(f[2])) { cls = f[0]; no = f[1]; id = f[2]; name = f.slice(3).join(' '); }
+        else if (f.length >= 4 && f[0] === '' && num(f[2])) { no = f[1]; id = f[2]; name = f.slice(3).join(' '); }
+        else if (f.length >= 3 && num(f[0]) && num(f[1]) && f[0].length <= 3) { no = f[0]; id = f[1]; name = f.slice(2).join(' '); }
+        else if (num(f[0])) { id = f[0]; name = f.slice(1).join(' '); }
+        else { const sp = t.split(/\s+/); if (sp.length >= 3 && num(sp[0]) && num(sp[1]) && sp[0].length <= 3) { no = sp[0]; id = sp[1]; name = sp.slice(2).join(' '); } else if (num(sp[0])) { id = sp[0]; name = sp.slice(1).join(' '); } else return { err: `บรรทัดนี้ไม่ถูกต้อง: “${t.slice(0, 40)}”` }; }
+        if (!name) return { err: `ไม่มีชื่อ: “${t.slice(0, 40)}”` };
+        if (seen.has(id)) return { err: `เลขประจำตัว ${id} ซ้ำ` };
+        seen.add(id); list.push({ cls: cls.slice(0, 30), no, id, name: name.replace(/\s+/g, ' ').trim().slice(0, 80) });
+      }
+      return { list };
+    };
+    const upd = () => { const r = parse(); $('#rsum', m).innerHTML = r.err ? '' : summary(r.list); $('#re', m).textContent = r.err || ''; };
+    $('#rt', m).oninput = upd; $('#rcls', m).oninput = upd; upd();
+    $('#rcopy', m).onchange = async (e) => {
+      const id = e.target.value; if (!id) return;
+      try {
+        const o = (await call('getExam', { id })).exam;
+        const cur = parse().list || [], add = (o.roster || []).filter((x) => !cur.some((c) => c.id === x.id));
+        $('#rt', m).value = toText([...cur, ...add]); upd(); toast(`เพิ่มรายชื่อ ${add.length} คนจาก “${o.title}”`, 'ok');
+      } catch (x) { handle(x); }
+      e.target.value = '';
+    };
+    $('#rok', m).onclick = async () => {
+      const r = parse(); if (r.err) return ($('#re', m).textContent = r.err);
+      if (r.list.length > 500) return ($('#re', m).textContent = 'รายชื่อได้สูงสุด 500 คนต่อชุด (แยกชุดข้อสอบตามระดับชั้นได้)');
+      ex.roster = r.list; await save(true); close(); toast(`บันทึกรายชื่อ ${r.list.length} คน`, 'ok'); paneResults();
+      if (ex.sheet) { try { await call('sheetSync', { examId: ex.id, roster: r.list, sheetHeader: sheetHeader(ex), sheetRows: [] }); toast('อัปเดตรายชื่อลง Google Sheet แล้ว', 'ok'); } catch (x) { toast('อัปเดตรายชื่อลงชีตไม่สำเร็จ: ' + x.message, 'bad'); } }
+    };
+  } });
 }
 
 route();

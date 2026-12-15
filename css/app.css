@@ -292,3 +292,11 @@ table.t td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .gbtn { min-height: 44px; display: flex; justify-content: center; }
 .or { display: flex; align-items: center; gap: 12px; color: var(--soft); font-size: 13px; margin: 18px 0 -8px; }
 .or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+
+/* ห้อง / วิชา */
+.room-bar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 0 0 14px; }
+.chip-btn { border: 1px solid var(--line-2); background: #fff; border-radius: 99px; padding: 6px 12px; font-weight: 600; font-size: 14px; color: var(--muted); cursor: pointer; display: inline-flex; gap: 6px; align-items: center; min-height: 34px; }
+.chip-btn b { font-weight: 600; font-size: 12px; color: var(--soft); }
+.chip-btn:hover { border-color: var(--primary-100); color: var(--primary); }
+.chip-btn[aria-pressed='true'] { background: var(--primary); border-color: var(--primary); color: #fff; }
+.chip-btn[aria-pressed='true'] b { color: rgba(255, 255, 255, .8); }
