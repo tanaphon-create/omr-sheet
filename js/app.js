@@ -1,7 +1,7 @@
 // ตรวจไว — แอปหลัก
-import { call, isDemo, token } from './api.js?v=11';
-import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=11';
-import { analyze, drawOverlay, drawMarks, grayOf, locate } from './omr.js?v=11';
+import { call, isDemo, token } from './api.js?v=12';
+import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=12';
+import { analyze, drawOverlay, drawMarks, grayOf, locate } from './omr.js?v=12';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -486,9 +486,10 @@ async function refreshExam(id) {
 }
 function normalize(ex) {
   const d = newExam();
-  const hadLayout = !!ex.mcLayout;
+  const hadLayout = !!ex.mcLayout, hadId = !!ex.idLayout;
   ex = { ...d, ...ex, header: normalizeHeader({ ...d.header, ...(ex.header || {}) }) };
   if (!hadLayout) ex.mcLayout = 'vertical'; // ชุดเก่าคงแบบเดิม กระดาษที่พิมพ์ไปแล้วยังตรวจได้
+  if (!hadId) ex.idLayout = 'vertical';
   ex.written = { ...newWritten(), ...(ex.written || {}) };
   ex.keys = Array.isArray(ex.keys) && ex.keys.length ? ex.keys : [[]];
   ex.points = ex.points || []; ex.roster = ex.roster || [];
@@ -569,6 +570,7 @@ function paneDesign() {
           <label class="f">หลักของเลขประจำตัว<select class="in" id="idd">${Array.from({ length: 11 }, (_, i) => `<option value="${i}" ${ex.idDigits === i ? 'selected' : ''}>${i ? i + ' หลัก' : 'ไม่ใช้'}</option>`).join('')}</select></label>
           <label class="f">ชุดข้อสอบ (สลับชุด)<select class="in" id="sets">${[0, 2, 3, 4, 5].map((i) => `<option value="${i}" ${ex.sets === i ? 'selected' : ''}>${i ? i + ' ชุด' : 'ชุดเดียว'}</option>`).join('')}</select></label>
         </div>
+        <div><div class="f" style="margin-bottom:6px">รูปแบบช่องเลขประจำตัว/ชุด</div><div class="seg" id="idl">${[['horizontal', 'แนวนอน (ประหยัดพื้นที่)'], ['vertical', 'แนวตั้ง']].map(([v, t]) => `<button type="button" data-v="${v}" aria-pressed="${(ex.idLayout || 'vertical') === v}">${t}</button>`).join('')}</div></div>
         <p class="hint" style="margin:0">ระบบจับคู่ชื่อนักเรียนจากเลขประจำตัวได้ ถ้าใส่รายชื่อไว้ในแท็บ “คะแนน”</p>
       </div>
 
@@ -669,6 +671,7 @@ function paneDesign() {
   $('#ml').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; ex.mcLayout = b.dataset.v; changed(); paneDesign(); };
   $('#ch').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; ex.choices = +b.dataset.v; $$('#ch button').forEach((x) => x.setAttribute('aria-pressed', x === b)); ex.keys = ex.keys.map((k) => k.map((v) => (v === '*' ? v : (v || '').split('').filter((c) => +c < ex.choices).join('')))); changed(); };
   $('#idd').onchange = (e) => { ex.idDigits = +e.target.value; changed(); };
+  $('#idl').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; ex.idLayout = b.dataset.v; $$('#idl button').forEach((x) => x.setAttribute('aria-pressed', x === b)); changed(); };
   $('#sets').onchange = (e) => { ex.sets = +e.target.value; while (ex.keys.length < setCount(ex)) ex.keys.push([]); S.keySet = 0; changed(); };
   // ข้อเขียน
   if (W.on) {

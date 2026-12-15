@@ -35,6 +35,7 @@ export function newExam(o = {}) {
     },
     mcTitle: '',
     mcLayout: 'horizontal',
+    idLayout: 'horizontal',
     n: Math.min(MAXQ, Math.max(1, +o.n || 20)),
     choices: +o.choices === 5 ? 5 : 4,
     labels: 'th',
@@ -108,6 +109,20 @@ function writtenItemsLayout(ex, width, y0, extra) {
 }
 const SCORE_TABLE_H = 13;
 
+// เนื้อหาในกรอบคำชี้แจง เรียงจากบนลงล่างแบบชิดกัน (ไม่เว้นพื้นที่ว่าง)
+function panelContent(ex, w) {
+  const h = ex.header, sh = h.show, items = [];
+  let y = 1.3;
+  if (sh.instructions) {
+    y += 3.5; items.push({ t: 'title', y });
+    wrap(h.instructions, 2.9, w - 6).filter(Boolean).slice(0, 6).forEach((ln) => { y += 3.7; items.push({ t: 'line', y, ln }); });
+  }
+  if (sh.example) { y += 5; items.push({ t: 'ex', y }); }
+  const sbH = writtenTotal(ex) ? 10.2 : 7.4;
+  if (sh.scoreBox) { y += 2.4; items.push({ t: 'score', y, h: sbH }); y += sbH; }
+  return { items, h: +(y + 1.8).toFixed(2), sbH };
+}
+
 /* ───────── คำนวณตำแหน่งทั้งหน้า ───────── */
 export function geometry(ex) {
   const h = normalizeHeader(ex.header || {}), sh = h.show, fm = h.fmt;
@@ -137,22 +152,44 @@ export function geometry(ex) {
 
   // กล่องเลขประจำตัว / ชุด / คำชี้แจง
   const panel = sh.panel && (sh.instructions || sh.example || sh.scoreBox);
-  g.block = ex.idDigits || ex.sets >= 2 || panel ? { top, h: 59 } : null;
-  const idX0 = 18, idPX = 5.6, idPY = 4.55, idY0 = top + 15.5;
-  for (let d = 0; d < ex.idDigits; d++) {
-    const x = idX0 + d * idPX + 2.8;
-    g.id.push(Array.from({ length: 10 }, (_, k) => ({ x, y: idY0 + k * idPY })));
+  const hz = ex.idLayout === 'horizontal';
+  g.hz = hz;
+  let idEnd;
+  if (hz) {
+    // แนวนอน: หนึ่งหลักต่อแถว เลข 0–9 เรียงไปทางขวา (ประหยัดความสูง)
+    const bx0 = 16.8, fx = bx0 + 9.5, pitch = 4.6, rowH = 4.4, y0 = top + 8.4;
+    for (let d = 0; d < ex.idDigits; d++) g.id.push(Array.from({ length: 10 }, (_, k) => ({ x: fx + k * pitch, y: y0 + d * rowH })));
+    let bottom = ex.idDigits ? y0 + (ex.idDigits - 1) * rowH + 2.9 : top;
+    if (ex.sets >= 2) {
+      const sy = ex.idDigits ? bottom + 3.6 : y0;
+      g.set = Array.from({ length: ex.sets }, (_, k) => ({ x: fx + k * pitch, y: sy }));
+      g.setRowY = sy; bottom = sy + 2.9;
+    }
+    g.idBox = { x0: bx0, x1: fx + 9 * pitch + 3.2 };
+    g.idContentH = ex.idDigits || ex.sets >= 2 ? bottom - top + 1.6 : 0;
+    idEnd = g.idBox.x1;
+  } else {
+    const idX0 = 18, idPX = 5.6, idPY = 4.55, idY0 = top + 15.5;
+    for (let d = 0; d < ex.idDigits; d++) {
+      const x = idX0 + d * idPX + 2.8;
+      g.id.push(Array.from({ length: 10 }, (_, k) => ({ x, y: idY0 + k * idPY })));
+    }
+    idEnd = ex.idDigits ? idX0 + ex.idDigits * idPX : 14;
+    g.idBox = { x0: idX0, x1: idEnd };
+    if (ex.sets >= 2) {
+      const sx = idEnd + (ex.idDigits ? 7 : 4) + 2.8;
+      g.set = Array.from({ length: ex.sets }, (_, k) => ({ x: sx, y: idY0 + k * idPY }));
+      g.setBox = { x0: sx - 4.2, x1: sx + 4.2 };
+    }
   }
-  const idEnd = ex.idDigits ? idX0 + ex.idDigits * idPX : 14;
-  g.idBox = { x0: idX0, x1: idEnd };
-  if (ex.sets >= 2) {
-    const sx = idEnd + (ex.idDigits ? 7 : 4) + 2.8;
-    g.set = Array.from({ length: ex.sets }, (_, k) => ({ x: sx, y: idY0 + k * idPY }));
-    g.setBox = { x0: sx - 4.2, x1: sx + 4.2 };
-  }
-  g.panel = panel ? { x0: (g.setBox ? g.setBox.x1 : idEnd) + 6 } : null;
-  if (g.panel && !ex.idDigits && !(ex.sets >= 2)) g.panel.x0 = 16;
-  if (g.block) top = g.block.top + g.block.h + 4;
+  const hasIdBox = ex.idDigits || ex.sets >= 2;
+  g.panel = panel ? { x0: hasIdBox ? (g.setBox ? g.setBox.x1 : idEnd) + (hz ? 4 : 6) : 16 } : null;
+  if (g.panel) g.panel.content = panelContent(ex, 194 - g.panel.x0);
+  if (hasIdBox || panel) {
+    const hh = hz ? Math.max(g.idContentH || 0, g.panel ? g.panel.content.h : 0, 14) : 59;
+    g.block = { top, h: +hh.toFixed(2) };
+    top = g.block.top + g.block.h + 4;
+  } else g.block = null;
   if (ex.mcTitle) { g.mcTitleY = top + 3.2; top += 5; }
 
   // ส่วนข้อเขียนท้ายหน้า (ความสูงขั้นต่ำตามจำนวนบรรทัดที่ตั้งไว้)
@@ -281,54 +318,66 @@ export function renderSheet(ex, opt = {}) {
     (filled ? '' : `<text x="${c.x.toFixed(2)}" y="${(c.y + fs * 0.36).toFixed(2)}" font-size="${fs}" text-anchor="middle" fill="#8f8f8f">${label}</text>`);
   if (g.block) {
     const bt = g.block.top, bh = g.block.h;
-    if (ex.idDigits) {
+    if (g.hz && (ex.idDigits || ex.sets >= 2)) {
       const { x0, x1 } = g.idBox;
-      p.push(`<rect x="${x0 - 1.2}" y="${bt}" width="${x1 - x0 + 2.4}" height="${bh}" rx="1.5" fill="none" stroke="#222" stroke-width="0.3"/>`);
-      p.push(T((x0 + x1) / 2, bt + 3.9, 'เลขประจำตัวนักเรียน', 3, { anchor: 'middle', weight: 700, max: x1 - x0 }));
-      g.id.forEach((col, d) => {
-        const x = col[0].x;
-        p.push(`<rect x="${x - 2.5}" y="${bt + 5.5}" width="5" height="5.6" fill="#fff" stroke="#444" stroke-width="0.25"/>`);
-        if (fill && fill.sid) p.push(T(x, bt + 9.8, fill.sid[d] || '', 3.8, { anchor: 'middle', weight: 600 }));
-        col.forEach((c, k) => p.push(bub(c, g.rid, k, 2.2, fill && fill.sid && +fill.sid[d] === k)));
+      p.push(`<rect x="${(x0 - 0.8).toFixed(2)}" y="${bt}" width="${(x1 - x0 + 0.8).toFixed(2)}" height="${bh}" rx="1.5" fill="none" stroke="#222" stroke-width="0.3"/>`);
+      p.push(T(x0 + 0.8, bt + 4, ex.idDigits ? 'เลขประจำตัวนักเรียน (เขียนในช่อง แล้วฝนให้ตรง)' : 'ชุดข้อสอบ', 2.8, { weight: 700, max: x1 - x0 - 1.6 }));
+      g.id.forEach((row, d) => {
+        const y = row[0].y;
+        p.push(`<rect x="${(x0 + 0.6).toFixed(2)}" y="${(y - 1.95).toFixed(2)}" width="5.2" height="3.9" fill="#fff" stroke="#444" stroke-width="0.25"/>`);
+        if (fill && fill.sid) p.push(T(x0 + 3.2, y + 1.15, fill.sid[d] || '', 3.1, { anchor: 'middle', weight: 600 }));
+        row.forEach((c, k) => p.push(bub(c, g.rid, k, 2.2, fill && fill.sid && +fill.sid[d] === k)));
       });
-    }
-    if (ex.sets >= 2) {
-      const { x0, x1 } = g.setBox;
-      p.push(`<rect x="${x0}" y="${bt}" width="${x1 - x0}" height="${bh}" rx="1.5" fill="none" stroke="#222" stroke-width="0.3"/>`);
-      p.push(T((x0 + x1) / 2, bt + 3.9, 'ชุด', 3, { anchor: 'middle', weight: 700 }));
-      g.set.forEach((c, k) => p.push(bub(c, g.rid, L[k], 2.2, fill && fill.set === k)));
+      if (ex.sets >= 2) {
+        p.push(T(x0 + 3.2, g.setRowY + 1, 'ชุด', 2.7, { anchor: 'middle', weight: 700 }));
+        g.set.forEach((c, k) => p.push(bub(c, g.rid, L[k], 2.2, fill && fill.set === k)));
+      }
+    } else if (!g.hz) {
+      if (ex.idDigits) {
+        const { x0, x1 } = g.idBox;
+        p.push(`<rect x="${x0 - 1.2}" y="${bt}" width="${x1 - x0 + 2.4}" height="${bh}" rx="1.5" fill="none" stroke="#222" stroke-width="0.3"/>`);
+        p.push(T((x0 + x1) / 2, bt + 3.9, 'เลขประจำตัวนักเรียน', 3, { anchor: 'middle', weight: 700, max: x1 - x0 }));
+        g.id.forEach((col, d) => {
+          const x = col[0].x;
+          p.push(`<rect x="${x - 2.5}" y="${bt + 5.5}" width="5" height="5.6" fill="#fff" stroke="#444" stroke-width="0.25"/>`);
+          if (fill && fill.sid) p.push(T(x, bt + 9.8, fill.sid[d] || '', 3.8, { anchor: 'middle', weight: 600 }));
+          col.forEach((c, k) => p.push(bub(c, g.rid, k, 2.2, fill && fill.sid && +fill.sid[d] === k)));
+        });
+      }
+      if (ex.sets >= 2) {
+        const { x0, x1 } = g.setBox;
+        p.push(`<rect x="${x0}" y="${bt}" width="${x1 - x0}" height="${bh}" rx="1.5" fill="none" stroke="#222" stroke-width="0.3"/>`);
+        p.push(T((x0 + x1) / 2, bt + 3.9, 'ชุด', 3, { anchor: 'middle', weight: 700 }));
+        g.set.forEach((c, k) => p.push(bub(c, g.rid, L[k], 2.2, fill && fill.set === k)));
+      }
     }
     if (g.panel) {
-      const x0 = g.panel.x0, w = 194 - x0;
+      const x0 = g.panel.x0, w = 194 - x0, pc = g.panel.content;
       p.push(`<rect x="${x0}" y="${bt}" width="${w}" height="${bh}" rx="1.5" fill="#fafafa" stroke="#222" stroke-width="0.3"/>`);
-      let y = bt;
-      if (sh.instructions) {
-        p.push(T(x0 + 3, y + 4.5, 'คำชี้แจง', 3.4, { weight: 700 }));
-        const maxL = (sh.example ? 5 : 6) + (sh.scoreBox ? 0 : 2) + (sh.example ? 0 : 1);
-        wrap(h.instructions, 3.1, w - 6).slice(0, maxL).forEach((ln, i) => p.push(T(x0 + 3, y + 9.5 + i * 4.3, ln, 3.1, { max: w - 6 })));
-      }
-      if (sh.example) {
-        const ey = bt + 39;
-        p.push(T(x0 + 3, ey, 'ตัวอย่าง', 3, { weight: 600 }));
-        p.push(T(x0 + 17, ey, 'ถูก', 3, { fill: '#0a7a3d', weight: 600 }));
-        p.push(`<circle cx="${x0 + 25}" cy="${ey - 1}" r="2" fill="#111"/>`);
-        p.push(T(x0 + 31, ey, 'ผิด', 3, { fill: '#b42318', weight: 600 }));
-        const ex2 = (cx, inner) => `<circle cx="${cx}" cy="${ey - 1}" r="2" fill="#fff" stroke="#444" stroke-width="0.25"/>${inner}`;
-        p.push(ex2(x0 + 39, `<path d="M${x0 + 37.8} ${ey - 1} l0.9 1.1 l2 -2.4" stroke="#111" stroke-width="0.5" fill="none"/>`));
-        p.push(ex2(x0 + 45, `<path d="M${x0 + 43.8} ${ey - 2.2} l2.4 2.4 M${x0 + 46.2} ${ey - 2.2} l-2.4 2.4" stroke="#111" stroke-width="0.5"/>`));
-        p.push(ex2(x0 + 51, `<path d="M${x0 + 49.6} ${ey - 1} a1.4 1.4 0 0 1 2.8 0 z" fill="#111"/>`));
-      }
-      if (sh.scoreBox) {
-        const by = bt + 44.5, mc = totalPoints(ex), wt = writtenTotal(ex);
-        p.push(`<rect x="${x0 + 3}" y="${by}" width="${w - 6}" height="11.5" rx="1" fill="#fff" stroke="#444" stroke-width="0.25"/>`);
-        if (wt) {
-          const half = (w - 6) / 2;
-          p.push(T(x0 + 5, by + 4.6, 'ปรนัย', 2.9, { weight: 600 }), dots(x0 + 14, x0 + 3 + half - 9, by + 5), T(x0 + 3 + half - 1.5, by + 4.6, '/ ' + mc, 2.9, { anchor: 'end' }));
-          p.push(T(x0 + 3 + half + 2, by + 4.6, 'ข้อเขียน', 2.9, { weight: 600 }), dots(x0 + 3 + half + 15, x0 + w - 12, by + 5), T(x0 + w - 4.5, by + 4.6, '/ ' + wt, 2.9, { anchor: 'end' }));
-          p.push(T(x0 + 5, by + 9.6, 'รวม', 3.1, { weight: 700 }), dots(x0 + 13, x0 + w - 16, by + 10), T(x0 + w - 4.5, by + 9.6, '/ ' + +(mc + wt).toFixed(2), 3.1, { anchor: 'end', weight: 700 }));
-        } else {
-          p.push(T(x0 + 5.5, by + 7.2, 'คะแนนที่ได้', 3.3, { weight: 600 }), dots(x0 + 24, x0 + w - 24, by + 7.8));
-          p.push(T(x0 + w - 5.5, by + 7.2, '/ ' + mc, 3.3, { anchor: 'end', weight: 600 }));
+      for (const it of pc.items) {
+        if (it.t === 'title') p.push(T(x0 + 3, bt + it.y, 'คำชี้แจง', 3.1, { weight: 700 }));
+        else if (it.t === 'line') p.push(T(x0 + 3, bt + it.y, it.ln, 2.9, { max: w - 6 }));
+        else if (it.t === 'ex') {
+          const ey = bt + it.y, c = (cx, inner) => `<circle cx="${cx}" cy="${ey - 1}" r="1.8" fill="#fff" stroke="#444" stroke-width="0.25"/>${inner}`;
+          p.push(T(x0 + 3, ey, 'ตัวอย่างการฝน', 2.8, { weight: 600 }));
+          p.push(T(x0 + 22, ey, 'ถูก', 2.8, { fill: '#0a7a3d', weight: 600 }), `<circle cx="${x0 + 28}" cy="${ey - 1}" r="1.8" fill="#111"/>`);
+          p.push(T(x0 + 33, ey, 'ผิด', 2.8, { fill: '#b42318', weight: 600 }));
+          p.push(c(x0 + 39.5, `<path d="M${x0 + 38.4} ${ey - 1} l0.8 1 l1.8 -2.2" stroke="#111" stroke-width="0.45" fill="none"/>`));
+          p.push(c(x0 + 44.5, `<path d="M${x0 + 43.4} ${ey - 2.1} l2.2 2.2 M${x0 + 45.6} ${ey - 2.1} l-2.2 2.2" stroke="#111" stroke-width="0.45"/>`));
+          p.push(c(x0 + 49.5, `<path d="M${x0 + 48.2} ${ey - 1} a1.3 1.3 0 0 1 2.6 0 z" fill="#111"/>`));
+        } else if (it.t === 'score') {
+          // กรอบสูงกว่าเนื้อหา (แบบแนวตั้งเดิม) → วางช่องคะแนนชิดล่าง
+          const by = pc.h < bh - 2 ? bt + bh - 1.8 - it.h : bt + it.y, mc = totalPoints(ex), wt = writtenTotal(ex), bw = w - 6;
+          p.push(`<rect x="${x0 + 3}" y="${by.toFixed(2)}" width="${bw}" height="${it.h}" rx="1" fill="#fff" stroke="#444" stroke-width="0.25"/>`);
+          if (wt) {
+            const half = bw / 2;
+            p.push(T(x0 + 5, by + 4.2, 'ปรนัย', 2.8, { weight: 600 }), dots(x0 + 13.5, x0 + 3 + half - 8.5, by + 4.6), T(x0 + 3 + half - 1.5, by + 4.2, '/ ' + mc, 2.8, { anchor: 'end' }));
+            p.push(T(x0 + 3 + half + 2, by + 4.2, 'ข้อเขียน', 2.8, { weight: 600 }), dots(x0 + 3 + half + 14.5, x0 + w - 11.5, by + 4.6), T(x0 + w - 4.5, by + 4.2, '/ ' + wt, 2.8, { anchor: 'end' }));
+            p.push(T(x0 + 5, by + 8.6, 'รวม', 3, { weight: 700 }), dots(x0 + 12.5, x0 + w - 15, by + 9), T(x0 + w - 4.5, by + 8.6, '/ ' + +(mc + wt).toFixed(2), 3, { anchor: 'end', weight: 700 }));
+          } else {
+            p.push(T(x0 + 5, by + 5, 'คะแนนที่ได้', 3, { weight: 600 }), dots(x0 + 22, x0 + w - 18, by + 5.4));
+            p.push(T(x0 + w - 4.5, by + 5, '/ ' + mc, 3, { anchor: 'end', weight: 600 }));
+          }
         }
       }
     }
