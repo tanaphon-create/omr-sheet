@@ -1,7 +1,7 @@
 // ตรวจไว — แอปหลัก
-import { call, isDemo, token } from './api.js?v=10';
-import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=10';
-import { analyze, drawOverlay, drawMarks, grayOf, locate } from './omr.js?v=10';
+import { call, isDemo, token } from './api.js?v=11';
+import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=11';
+import { analyze, drawOverlay, drawMarks, grayOf, locate } from './omr.js?v=11';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -1201,7 +1201,7 @@ function paneResults() {
       <div class="card stat"><b>${f1(sd)}</b><span>ส่วนเบี่ยงเบนมาตรฐาน</span></div>
     </div>
     ${!hasKey() ? `<div class="card pad" style="margin-bottom:16px;border-color:#f6c88a;background:var(--warn-50)">ยังไม่มีเฉลย คะแนนจึงเป็น 0 — <a href="#/exam/${ex.id}/key">ใส่เฉลย</a> แล้วคะแนนจะคำนวณใหม่ทันที</div>` : ''}
-    <div class="split" style="grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)">
+    <div class="split res-split">
       <div class="card pad">
         <div class="section-title"><h2>ผลคะแนนรายคน</h2>
           <div class="row"><input class="in" id="rq" type="search" placeholder="ค้นหาเลข/ชื่อ" style="max-width:180px;min-height:36px" aria-label="ค้นหา">

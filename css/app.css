@@ -133,6 +133,7 @@ textarea.in { min-height: 90px; resize: vertical; line-height: 1.5; }
 .tabs button[aria-selected='true'] { background: var(--primary-50); color: var(--primary-600); }
 .tabs button[aria-selected='true'] .n { background: var(--primary); color: #fff; }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 18px; align-items: start; }
+.split.res-split { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
 .stack { display: grid; gap: 16px; }
 .preview { position: sticky; top: 76px; padding: 14px; }
 .sheet-box { background: #e9ecf3; border-radius: 12px; padding: 14px; overflow: auto; max-height: calc(100vh - 150px); }
@@ -252,7 +253,7 @@ table.t td.num { text-align: right; font-variant-numeric: tabular-nums; }
 
 /* responsive */
 @media (max-width: 960px) {
-  .split, .scan-wrap, .review { grid-template-columns: 1fr; }
+  .split, .split.res-split, .scan-wrap, .review { grid-template-columns: minmax(0, 1fr); }
   .preview { position: static; }
   .sheet-box { max-height: none; }
   .auth { grid-template-columns: 1fr; }
@@ -314,3 +315,29 @@ table.t td.num { text-align: right; font-variant-numeric: tabular-nums; }
 /* กำลังอัปเดตข้อมูลเบื้องหลัง */
 .sync-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--soft); margin-left: 6px; }
 .sync-pill .spinner { width: 12px; height: 12px; border-width: 2px; }
+
+/* กันเนื้อหากว้างดันหน้าจอ (ตาราง/รูป) */
+.split > *, .scan-wrap > *, .review > *, .stack > * { min-width: 0; }
+.table-wrap { max-width: 100%; }
+.modal { max-width: calc(100vw - 24px); }
+.modal .table-wrap { max-height: 60vh; }
+img, canvas, svg { max-width: 100%; }
+
+/* ตัวเลือกแบบปุ่มกลุ่ม: ขึ้นบรรทัดใหม่เป็นปุ่ม ไม่ตัดคำกลางปุ่ม */
+.seg { flex-wrap: wrap; max-width: 100%; }
+.seg button { white-space: nowrap; }
+@media (max-width: 560px) {
+  .seg { display: flex; width: 100%; }
+  .seg button { flex: 1 1 auto; justify-content: center; padding: 6px 10px; }
+  .hello { align-items: stretch; }
+  .hello .btn.primary { width: 100%; }
+  .exam-head h1 { font-size: 20px; }
+  .modal { padding: 16px; }
+  .key-row .chip { width: 32px; height: 32px; }
+}
+/* โน้ตบุ๊กจอเตี้ย (เช่น 1366×768): ตัวอย่างกระดาษไม่สูงเกินจอ */
+@media (min-width: 961px) and (max-height: 820px) {
+  .sheet-box { max-height: calc(100vh - 130px); }
+  .cam { max-height: 62vh; }
+  .wrap { padding-top: 16px; }
+}
