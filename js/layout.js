@@ -34,6 +34,7 @@ export function newExam(o = {}) {
       fmt: { ...DEFAULT_FMT },
     },
     mcTitle: '',
+    mcLayout: 'horizontal',
     n: Math.min(MAXQ, Math.max(1, +o.n || 20)),
     choices: +o.choices === 5 ? 5 : 4,
     labels: 'th',
@@ -92,13 +93,13 @@ function wrap(text, size, maxW, weight = 400) {
 
 /* ───────── ส่วนข้อเขียน (ความสูง) ───────── */
 const LINE_H = 7.5;
-function writtenItemsLayout(ex, width, y0) {
+function writtenItemsLayout(ex, width, y0, extra) {
   const w = ex.written, out = [];
   let y = y0;
-  for (const it of w.items) {
+  for (const [i, it] of w.items.entries()) {
     const head = `ข้อ ${it.l || ''}`.trim() + (it.max ? ` (${it.max} คะแนน)` : '');
     const qLines = it.q ? wrap(it.q, 3.3, width - 4) : [];
-    const lines = Math.max(0, Math.min(40, Math.round(+it.lines || 0)));
+    const lines = Math.max(0, Math.min(40, Math.round(+it.lines || 0))) + ((extra && extra[i]) || 0);
     const h = 5.5 + qLines.length * 4.4 + lines * LINE_H + 2.5;
     out.push({ it, head, qLines, lines, y, h });
     y += h;
@@ -154,26 +155,28 @@ export function geometry(ex) {
   if (g.block) top = g.block.top + g.block.h + 4;
   if (ex.mcTitle) { g.mcTitleY = top + 3.2; top += 5; }
 
-  // ส่วนข้อเขียนท้ายหน้า
-  let bottom = 281;
-  g.written = null;
-  if (wOn(ex) && ex.written.place === 'bottom') {
-    const lay = writtenItemsLayout(ex, 174, 0);
-    const wh = 8 + (ex.written.scoreTable ? SCORE_TABLE_H : 0) + lay.h + 1;
-    g.written = { top: 281 - wh, h: wh };
-    bottom = g.written.top - 3;
+  // ส่วนข้อเขียนท้ายหน้า (ความสูงขั้นต่ำตามจำนวนบรรทัดที่ตั้งไว้)
+  let bottom = 281, wMin = 0;
+  const wBottom = wOn(ex) && ex.written.place === 'bottom';
+  if (wBottom) {
+    wMin = 8 + (ex.written.scoreTable ? SCORE_TABLE_H : 0) + writtenItemsLayout(ex, 172, 0).h + 1;
+    bottom = 281 - wMin - 3;
   }
 
-  // ปรนัย
+  // ปรนัย — vertical: เติมแถวให้เต็มความสูง · horizontal: กระจายเต็มความกว้าง แถวน้อยที่สุด
+  const horiz = ex.mcLayout === 'horizontal';
+  const maxCols = horiz && ex.choices === 4 ? 5 : COLS;
+  const colW = horiz ? 178 / maxCols : 44.5;
+  const px = ex.choices === 5 ? 6.4 : maxCols === 5 ? 6.5 : 7.2, numW = maxCols === 5 ? 8 : 9;
   const first = top + 6.6;
-  g.rows = Math.max(0, Math.min(MAX_ROWS, Math.floor((bottom - 3.6 - first) / ROW_H) + 1));
-  g.maxQ = g.rows * COLS;
+  const rowsAvail = Math.max(0, Math.min(MAX_ROWS, Math.floor((bottom - 3.6 - first) / ROW_H) + 1));
+  g.maxQ = Math.min(MAXQ, rowsAvail * maxCols);
   g.mcTop = top;
   const n = Math.min(ex.n, g.maxQ);
   g.n = n;
-  const ncol = Math.max(1, Math.ceil(n / Math.max(1, g.rows))), colW = 44.5;
+  g.rows = horiz ? Math.min(rowsAvail, Math.max(1, Math.ceil(n / maxCols))) : rowsAvail;
+  const ncol = Math.max(1, Math.ceil(n / Math.max(1, g.rows)));
   const x0 = 16 + (178 - ncol * colW) / 2;
-  const px = ex.choices === 5 ? 6.4 : 7.2, numW = 9;
   for (let c = 0; c < ncol && g.rows; c++) g.cols.push({ x: x0 + c * colW, w: colW, from: c * g.rows, to: Math.min(n, (c + 1) * g.rows) });
   for (let q = 0; q < n; q++) {
     const col = Math.floor(q / g.rows), row = q % g.rows, y = first + row * ROW_H;
@@ -182,6 +185,23 @@ export function geometry(ex) {
   }
   g.first = first;
   g.numX = (q) => x0 + Math.floor(q / g.rows) * colW + numW;
+  const mcBottom = n ? first + (g.rows - 1) * ROW_H + 3.6 : top;
+
+  // ข้อเขียน: แนวนอน → เริ่มต่อจากปรนัย แล้วเพิ่มบรรทัดให้เต็มถึงท้ายหน้า
+  g.written = null;
+  if (wBottom) {
+    const wTop = horiz ? Math.min(mcBottom + 5, 281 - wMin) : 281 - wMin;
+    const free = 281 - wTop - wMin, items = ex.written.items;
+    let extraLines = horiz ? Math.max(0, Math.floor(free / LINE_H)) : 0;
+    const extra = items.map(() => 0);
+    if (extraLines && items.length) {
+      const wts = items.map((it) => Math.max(1, +it.lines || 0) * Math.max(1, +it.max || 1)), sum = wts.reduce((s, v) => s + v, 0);
+      items.forEach((_, i) => (extra[i] = Math.floor((extraLines * wts[i]) / sum)));
+      let left = extraLines - extra.reduce((s, v) => s + v, 0);
+      for (let i = 0; left > 0; i = (i + 1) % items.length, left--) extra[i]++;
+    }
+    g.written = { top: wTop, h: 281 - wTop, extra };
+  }
   return g;
 }
 
@@ -220,8 +240,8 @@ function scoreTableSvg(ex, y) {
   s += T(x + w / 2, y + 3.7, `รวม (${writtenTotal(ex)})`, 2.7, { anchor: 'middle', weight: 700, max: w - 1 });
   return s;
 }
-function writtenItemsSvg(ex, x0, width, y0) {
-  const lay = writtenItemsLayout(ex, width, y0);
+function writtenItemsSvg(ex, x0, width, y0, extra) {
+  const lay = writtenItemsLayout(ex, width, y0, extra);
   let s = '';
   for (const it of lay.items) {
     let y = it.y + 4;
@@ -334,7 +354,7 @@ export function renderSheet(ex, opt = {}) {
     p.push(T(19, t + 5.5, ex.written.title, 3.6, { weight: 700, max: 172 }));
     let y = t + 8;
     if (ex.written.scoreTable) { p.push(scoreTableSvg(ex, y)); y += SCORE_TABLE_H; }
-    p.push(writtenItemsSvg(ex, 19, 172, y));
+    p.push(writtenItemsSvg(ex, 19, 172, y, g.written.extra));
   }
   p.push(T(105, 293.4, opt.footer || 'สร้างด้วย ตรวจไว · อย่าพับหรือขีดเขียนบริเวณสี่เหลี่ยมดำทั้งสี่มุม', 2.4, { anchor: 'middle', fill: '#888' }));
   p.push('</svg>');

@@ -1,7 +1,7 @@
 // ตรวจไว — แอปหลัก
-import { call, isDemo, token } from './api.js?v=4';
-import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=4';
-import { analyze, drawOverlay, grayOf, locate } from './omr.js?v=4';
+import { call, isDemo, token } from './api.js?v=5';
+import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=5';
+import { analyze, drawOverlay, grayOf, locate } from './omr.js?v=5';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -411,7 +411,9 @@ async function viewExam(id, tab) {
 }
 function normalize(ex) {
   const d = newExam();
+  const hadLayout = !!ex.mcLayout;
   ex = { ...d, ...ex, header: normalizeHeader({ ...d.header, ...(ex.header || {}) }) };
+  if (!hadLayout) ex.mcLayout = 'vertical'; // ชุดเก่าคงแบบเดิม กระดาษที่พิมพ์ไปแล้วยังตรวจได้
   ex.written = { ...newWritten(), ...(ex.written || {}) };
   ex.keys = Array.isArray(ex.keys) && ex.keys.length ? ex.keys : [[]];
   ex.points = ex.points || []; ex.roster = ex.roster || [];
@@ -484,6 +486,8 @@ function paneDesign() {
           <label class="f">จำนวนข้อ <span class="hint" id="mx">(ใส่ได้สูงสุด ${g.maxQ} ข้อ)</span><input class="in" type="number" min="1" max="${g.maxQ}" id="nq" value="${ex.n}" inputmode="numeric"></label>
           <label class="f">ตัวอักษรตัวเลือก<select class="in" id="lb">${Object.entries({ th: 'ก ข ค ง จ', en: 'A B C D E', num: '1 2 3 4 5' }).map(([k, v]) => `<option value="${k}" ${ex.labels === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
         </div>
+        <div><div class="f" style="margin-bottom:6px">การเรียงข้อปรนัย</div><div class="seg" id="ml">${[['horizontal', 'แนวนอน เต็มความกว้าง'], ['vertical', 'แนวตั้ง เต็มความสูง']].map(([v, t]) => `<button type="button" data-v="${v}" aria-pressed="${(ex.mcLayout || 'vertical') === v}">${t}</button>`).join('')}</div>
+          <p class="hint" style="margin:6px 0 0">${ex.mcLayout === 'horizontal' ? 'กระจายข้อเป็นแถวเต็มความกว้าง ใช้พื้นที่น้อย — พื้นที่ด้านล่างที่เหลือใช้เป็นส่วนข้อเขียนได้ (เปิด “ส่วนข้อเขียน” แบบท้ายหน้า บรรทัดจะขยายเต็มหน้าเอง)' : 'เรียงลงทีละคอลัมน์จนเต็มความสูงหน้า'}</p></div>
         <div><div class="f" style="margin-bottom:6px">จำนวนตัวเลือก</div><div class="seg" id="ch">${[4, 5].map((c) => `<button type="button" aria-pressed="${ex.choices === c}" data-v="${c}">${c} ตัวเลือก</button>`).join('')}</div></div>
         <div class="grid2">
           <label class="f">หลักของเลขประจำตัว<select class="in" id="idd">${Array.from({ length: 11 }, (_, i) => `<option value="${i}" ${ex.idDigits === i ? 'selected' : ''}>${i ? i + ' หลัก' : 'ไม่ใช้'}</option>`).join('')}</select></label>
@@ -497,13 +501,13 @@ function paneDesign() {
         ${W.on ? `
         <label class="f">ชื่อตอน<input class="in" data-bind="written.title" value="${esc(W.title)}" maxlength="80"></label>
         <div class="row" style="gap:18px;align-items:end">
-          <div><div class="f" style="margin-bottom:6px">ตำแหน่ง</div><div class="seg" id="wp">${[['page2', 'หน้า 2 (แยกแผ่น/หลังกระดาษ)'], ['bottom', 'ท้ายหน้าเดียวกัน']].map(([v, t]) => `<button type="button" data-v="${v}" aria-pressed="${W.place === v}">${t}</button>`).join('')}</div></div>
+          <div><div class="f" style="margin-bottom:6px">ตำแหน่ง</div><div class="seg" id="wp">${[['page2', 'หน้า 2 (แยกแผ่น/หลังกระดาษ)'], ['bottom', ex.mcLayout === 'horizontal' ? 'ท้ายหน้าเดียวกัน (เต็มพื้นที่ที่เหลือ)' : 'ท้ายหน้าเดียวกัน']].map(([v, t]) => `<button type="button" data-v="${v}" aria-pressed="${W.place === v}">${t}</button>`).join('')}</div></div>
           ${chk('written.scoreTable', 'ตารางคะแนนข้อเขียน')}
         </div>
         <div class="w-items" id="wi">${W.items.map((it, i) => `<div class="w-item" data-i="${i}">
           <div class="w-top"><label class="f">ข้อ<input class="in" data-w="l" value="${esc(it.l)}" maxlength="8"></label>
             <label class="f">คะแนนเต็ม<input class="in" type="number" min="0" step="0.5" data-w="max" value="${esc(it.max)}"></label>
-            <label class="f">บรรทัดเขียนตอบ<input class="in" type="number" min="0" max="40" data-w="lines" value="${esc(it.lines)}"></label>
+            <label class="f">${W.place === 'bottom' && ex.mcLayout === 'horizontal' ? 'บรรทัดขั้นต่ำ (ขยายเต็มหน้าเอง)' : 'บรรทัดเขียนตอบ'}<input class="in" type="number" min="0" max="40" data-w="lines" value="${esc(it.lines)}"></label>
             <span class="btns"><button class="btn ghost sm icon" data-wu="${i}" aria-label="เลื่อนขึ้น" ${i ? '' : 'disabled'}>${I.upA}</button><button class="btn ghost sm icon" data-wd="${i}" aria-label="เลื่อนลง" ${i < W.items.length - 1 ? '' : 'disabled'}>${I.dnA}</button><button class="btn ghost sm icon danger" data-wx="${i}" aria-label="ลบข้อ">${I.x}</button></span></div>
           <label class="f">คำถาม / โจทย์ (ไม่บังคับ — พิมพ์บนกระดาษ)<textarea class="in" data-w="q" rows="2" maxlength="600">${esc(it.q)}</textarea></label></div>`).join('')}</div>
         <div class="row"><button class="btn sm" id="wadd" ${W.items.length >= 20 ? 'disabled' : ''}>${I.plus} เพิ่มข้อเขียน</button><span class="hint">คะแนนเต็มข้อเขียน <b id="wt">${writtenTotal(ex)}</b> · กรอกคะแนนได้ที่แท็บ “คะแนน”</span></div>
@@ -578,6 +582,7 @@ function paneDesign() {
   if ($('#lgx')) $('#lgx').onclick = () => { h.logo = ''; save(); paneDesign(); };
   $('#nq').onchange = (e) => { const mx = geometry(ex).maxQ; const v = Math.max(1, Math.min(mx, Math.round(+e.target.value || 1))); e.target.value = v; ex.n = v; changed(); };
   $('#lb').onchange = (e) => { ex.labels = e.target.value; changed(); };
+  $('#ml').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; ex.mcLayout = b.dataset.v; changed(); paneDesign(); };
   $('#ch').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; ex.choices = +b.dataset.v; $$('#ch button').forEach((x) => x.setAttribute('aria-pressed', x === b)); ex.keys = ex.keys.map((k) => k.map((v) => (v === '*' ? v : (v || '').split('').filter((c) => +c < ex.choices).join('')))); changed(); };
   $('#idd').onchange = (e) => { ex.idDigits = +e.target.value; changed(); };
   $('#sets').onchange = (e) => { ex.sets = +e.target.value; while (ex.keys.length < setCount(ex)) ex.keys.push([]); S.keySet = 0; changed(); };

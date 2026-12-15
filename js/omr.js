@@ -1,5 +1,5 @@
 // ตรวจไว — อ่านกระดาษคำตอบจากภาพถ่าย/สแกน (ทำงานในเบราว์เซอร์ทั้งหมด ไม่ส่งภาพออกไปไหน)
-import { MARK, geometry } from './layout.js?v=4';
+import { MARK, geometry } from './layout.js?v=5';
 
 /* ───── ภาพ → ค่าความเทา ───── */
 export function grayOf(src, maxDim) {
