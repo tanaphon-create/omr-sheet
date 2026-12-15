@@ -1,7 +1,7 @@
 // ตรวจไว — แอปหลัก
-import { call, isDemo, token } from './api.js?v=17';
-import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=17';
-import { analyze, drawOverlay, drawMarks, grayOf, locate, apply, MARK_COLORS } from './omr.js?v=17';
+import { call, isDemo, token } from './api.js?v=18';
+import { newExam, newWritten, normalizeHeader, renderSheet, renderWrittenPage, writtenPageOverflow, writtenTotal, geometry, labelsOf, setCount, score, totalPoints, pointOf, sumW, MAXQ } from './layout.js?v=18';
+import { analyze, drawOverlay, drawMarks, grayOf, locate, apply, MARK_COLORS } from './omr.js?v=18';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -305,7 +305,9 @@ function renderHome(exams, stale) {
       e.stopPropagation();
       const ex = exams.find((x) => x.id === del.dataset.del);
       if (!(await confirmBox('ลบชุดข้อสอบ?', `“${esc(ex.title)}” และผลคะแนนทั้งหมด ${ex.count || 0} รายการจะถูกลบถาวร กู้คืนไม่ได้`, 'ลบถาวร'))) return;
-      try { await call('deleteExam', { id: ex.id }); exams = exams.filter((x) => x !== ex); toast('ลบแล้ว'); draw(); } catch (x) { handle(x); }
+      const keep = exams; exams = exams.filter((x) => x !== ex); cache.set('home_' + S.user.id, exams); try { localStorage.removeItem('tvc_ex_' + ex.id); } catch {}
+      toast('ลบแล้ว'); draw();
+      call('deleteExam', { id: ex.id }).catch((x) => { exams = keep; cache.set('home_' + S.user.id, exams); if (onHome()) draw(); handle(x); toast('ลบไม่สำเร็จ — คืนรายการแล้ว', 'bad'); });
     } else if (dup) {
       e.stopPropagation();
       try { const src = (await call('getExam', { id: dup.dataset.dup })).exam; delete src.id; src.title += ' (สำเนา)'; const r = await call('saveExam', { exam: src }); location.hash = `#/exam/${r.id}`; } catch (x) { handle(x); }
@@ -867,13 +869,30 @@ function resultSummary(res) {
   const sc = score(S.exam, res.answers, res.set);
   return { ...sc, name: nameOf(res.sid) };
 }
+// ใส่ผลลงรายการในเครื่องทันที (ก่อนเซิร์ฟเวอร์ตอบ) — แถวใหม่ได้ id ชั่วคราว tmp_
+function upsertLocal(row) {
+  let i = S.results.findIndex((y) => (row.id && y.id === row.id) || (row.sid && !String(row.sid).includes('?') && y.sid === row.sid));
+  const cur = i >= 0 ? S.results[i] : null;
+  const merged = { ...(cur || {}), ...row, id: (cur && cur.id) || row.id || 'tmp_' + Math.random().toString(36).slice(2, 9), w: row.w !== undefined ? row.w : cur ? cur.w : [] };
+  if (i >= 0) S.results[i] = merged; else S.results.push(merged);
+  return merged;
+}
+// รับผลจริงจากเซิร์ฟเวอร์ แทนที่แถวชั่วคราว
+function mergeServer(list) {
+  for (const x of list || []) {
+    const i = S.results.findIndex((y) => y.id === x.id || (String(y.id).startsWith('tmp_') && y.sid === x.sid));
+    if (i >= 0) S.results[i] = x; else S.results.push(x);
+  }
+  cacheExam();
+}
+const quietRefresh = () => { if (S.tab === 'results' && !$('.modal-bg') && $('#tb')) paneResults(); };
 async function saveResult(res) {
   const sc = score(S.exam, res.answers, res.set);
   const row = { id: res.id, sid: res.sid, name: res.name ?? nameOf(res.sid), set: res.set, ans: res.answers, score: sc.score };
   const r = await call('saveResults', { examId: S.exam.id, rows: [row], ...sheetExtras([row]) });
   noteSheet(r);
-  for (const x of r.results) { const i = S.results.findIndex((y) => y.id === x.id); if (i >= 0) S.results[i] = x; else S.results.push(x); }
-  S.editSeq = (S.editSeq || 0) + 1; cacheExam();
+  mergeServer(r.results);
+  S.editSeq = (S.editSeq || 0) + 1;
   return r.results[0];
 }
 
@@ -1008,7 +1027,7 @@ function updPending() {
 function queueSave(res, shot) {
   pendingSaves++; updPending();
   saveChain = saveChain.then(async () => {
-    try { await saveResult(res); showLast(res, shot, true); if ($('#cband') && $('#cband').dataset.sid === String(res.sid)) camBanner(res, 'saved'); }
+    try { await saveResult(res); showLast(res, shot, true); if ($('#cband') && $('#cband').dataset.sid === String(res.sid)) camBanner(res, 'saved'); quietRefresh(); }
     catch (e) { if (e.auth) handle(e); S.unsaved.push({ res, shot }); showLast(res, shot, false); toast(`บันทึก ${res.sid || ''} ไม่สำเร็จ: ${e.message}`, 'bad'); }
     finally { pendingSaves--; updPending(); }
   });
@@ -1104,12 +1123,12 @@ function review(res, img) {
     $('#rsid', m).oninput = (e) => { cur.sid = e.target.value.trim(); const n = nameOf(cur.sid); if (n) $('#rname', m).value = cur.name = n; paint(); };
     $('#rname', m).oninput = (e) => (cur.name = e.target.value);
     if ($('#rset', m)) $('#rset', m).onchange = (e) => { cur.set = +e.target.value; cur.setFlag = ''; paint(); };
-    $('#rok', m).onclick = async () => {
-      try {
-        if (!existing && !cur.id) { const d = S.results.find((r) => r.sid === cur.sid && cur.sid); if (d) cur.id = d.id; }
-        const saved = await busy($('#rok', m), () => saveResult(cur));
-        toast('บันทึกแล้ว', 'ok'); close({ ...cur, ...saved, answers: cur.answers, flags: res.flags });
-      } catch (e) { handle(e); }
+    $('#rok', m).onclick = () => {
+      if (!existing && !cur.id) { const d = S.results.find((r) => r.sid === cur.sid && cur.sid); if (d) cur.id = d.id; }
+      const local = upsertLocal({ id: cur.id, sid: cur.sid, name: cur.name ?? nameOf(cur.sid), set: cur.set, ans: cur.answers, score: score(ex, cur.answers, cur.set).score });
+      if (!String(local.id).startsWith('tmp_')) cur.id = local.id;
+      queueSave({ ...cur }, img); // บันทึกเบื้องหลัง (ลองซ้ำเองเมื่อเน็ตสะดุด)
+      close({ ...cur, id: local.id, answers: cur.answers, flags: res.flags });
     };
   } }).then((v) => v || null);
 }
@@ -1287,7 +1306,9 @@ function paneResults() {
     if (rm) {
       const r = S.results.find((x) => x.id === rm.dataset.rm);
       if (!(await confirmBox('ลบผลคะแนน?', `ผลของ ${esc(r.sid || '')} ${esc(r.name || '')} จะถูกลบถาวร`, 'ลบ'))) return;
-      try { await call('deleteResults', { examId: ex.id, ids: [r.id] }); S.results = S.results.filter((x) => x !== r); toast('ลบแล้ว'); paneResults(); } catch (x) { handle(x); }
+      S.results = S.results.filter((x) => x !== r); cacheExam(); paneResults(); toast('ลบแล้ว');
+      if (String(r.id).startsWith('tmp_')) return;
+      call('deleteResults', { examId: ex.id, ids: [r.id] }).catch((x) => { S.results.push(r); cacheExam(); quietRefresh(); handle(x); toast('ลบไม่สำเร็จ — คืนรายการแล้ว', 'bad'); });
     } else if (ed) {
       const r = S.results.find((x) => x.id === ed.dataset.ed);
       const s = await review({ ok: true, id: r.id, answers: String(r.ans).padEnd(ex.n, '-'), sid: r.sid, set: r.set, name: r.name, setFlag: '', flags: {} }, null);
@@ -1362,11 +1383,13 @@ function writtenDialog() {
         return old ? { id: old.id, sid: old.sid, name: old.name, set: old.set, ans: old.ans, score: old.score, w } : { sid: r.sid, name: r.name, set: 0, ans: '', score: 0, w };
       });
       if (!rowsOut.length) return close();
-      try {
-        const res = await busy($('#wok', m), () => call('saveResults', { examId: ex.id, rows: rowsOut, ...sheetExtras(rowsOut) })); noteSheet(res);
-        for (const x of res.results) { const i = S.results.findIndex((y) => y.id === x.id); if (i >= 0) S.results[i] = x; else S.results.push(x); }
-        toast(`บันทึกคะแนนข้อเขียน ${rowsOut.length} คน`, 'ok'); close(); paneResults();
-      } catch (x) { $('#we', m).textContent = x.message; }
+      const extras = sheetExtras(rowsOut);
+      rowsOut.forEach((r) => upsertLocal(r));
+      cacheExam(); close(); paneResults();
+      const tid = toast(`กำลังบันทึกคะแนนข้อเขียน ${rowsOut.length} คน…`);
+      call('saveResults', { examId: ex.id, rows: rowsOut, ...extras })
+        .then((res) => { noteSheet(res); mergeServer(res.results); quietRefresh(); toast(`บันทึกคะแนนข้อเขียน ${rowsOut.length} คนแล้ว`, 'ok'); })
+        .catch((x) => { handle(x); toast('บันทึกคะแนนข้อเขียนไม่สำเร็จ — โหลดข้อมูลล่าสุดใหม่', 'bad'); S.rosterSyncAt = {}; refreshExam(ex.id); });
     };
   } });
 }
@@ -1555,7 +1578,7 @@ async function rosterDialog() {
     $('#rok', m).onclick = async () => {
       const r = parse(); if (r.err) return ($('#re', m).textContent = r.err);
       if (r.list.length > 500) return ($('#re', m).textContent = 'รายชื่อได้สูงสุด 500 คนต่อชุด (แยกชุดข้อสอบตามระดับชั้นได้)');
-      ex.roster = r.list; await save(true); close(); toast(`บันทึกรายชื่อ ${r.list.length} คน`, 'ok'); paneResults();
+      ex.roster = r.list; save(true); cacheExam(); close(); toast(`บันทึกรายชื่อ ${r.list.length} คน`, 'ok'); paneResults();
       if (ex.sheet) { try { await call('sheetSync', { examId: ex.id, roster: r.list, sheetHeader: sheetHeader(ex), sheetRows: [] }); toast('อัปเดตรายชื่อลง Google Sheet แล้ว', 'ok'); } catch (x) { toast('อัปเดตรายชื่อลงชีตไม่สำเร็จ: ' + x.message, 'bad'); } }
     };
   } });

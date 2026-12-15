@@ -6,6 +6,9 @@
  */
 const TOKEN_DAYS = 30;
 const P = PropertiesService.getScriptProperties();
+let PROPS = null; // อ่านค่าตั้งทั้งหมดครั้งเดียวต่อคำสั่ง
+const prop = (k) => { if (!PROPS) PROPS = P.getProperties(); return PROPS[k] == null ? null : PROPS[k]; };
+const setProp = (k, v) => { P.setProperty(k, v); if (PROPS) PROPS[k] = v; };
 
 function doPost(e) {
   let p;
@@ -27,10 +30,10 @@ let SS = null;
 const CACHE = {};
 function db() {
   if (SS) return SS;
-  const id = P.getProperty('SHEET_ID');
+  const id = prop('SHEET_ID');
   if (id) { try { SS = SpreadsheetApp.openById(id); } catch (x) { SS = null; } }
-  if (SS && P.getProperty('DB_READY') === '3') return SS;
-  if (!SS) { SS = SpreadsheetApp.create('ตรวจไว — ฐานข้อมูล'); P.setProperty('SHEET_ID', SS.getId()); }
+  if (SS && prop('DB_READY') === '3') return SS;
+  if (!SS) { SS = SpreadsheetApp.create('ตรวจไว — ฐานข้อมูล'); setProp('SHEET_ID', SS.getId()); }
   for (const t in TABS) {
     let sh = SS.getSheetByName(t);
     if (!sh) {
@@ -43,7 +46,7 @@ function db() {
   }
   const def = SS.getSheetByName('Sheet1') || SS.getSheetByName('แผ่น1') || SS.getSheetByName('ชีต1');
   if (def && SS.getSheets().length > 1) SS.deleteSheet(def);
-  P.setProperty('DB_READY', '3');
+  setProp('DB_READY', '3');
   return SS;
 }
 function sheet(t) { return db().getSheetByName(t); }
@@ -69,6 +72,25 @@ function findRow(t, id) {
   return o;
 }
 function bust(owner) { if (owner) SC.remove('sum_' + owner); }
+// เขียนผลเป็นก้อน: แถวเดิมเขียนเป็นช่วงต่อเนื่อง · แถวใหม่ 1 แถว = appendRow (ไม่ต้องล็อก) · หลายแถว = ล็อกสั้น ๆ แล้วเขียนทีเดียว
+function writeResults(upd, add) {
+  const sh = sheet('results'), K = TABS.results, row = (o) => K.map((k) => (o[k] == null ? '' : String(o[k])));
+  upd.sort((a, b) => a._row - b._row);
+  for (let i = 0; i < upd.length;) {
+    let j = i; while (j + 1 < upd.length && upd[j + 1]._row === upd[j]._row + 1) j++;
+    sh.getRange(upd[i]._row, 1, j - i + 1, K.length).setNumberFormat('@').setValues(upd.slice(i, j + 1).map(row));
+    i = j + 1;
+  }
+  if (add.length === 1) sh.appendRow(row(add[0]).map((v) => (/^[0-9+\-=@.]/.test(v) ? "'" + v : v)));
+  else if (add.length > 1) {
+    const lock = LockService.getScriptLock();
+    if (!lock.tryLock(20000)) fail('ระบบมีผู้ใช้งานพร้อมกันมาก — ลองบันทึกอีกครั้ง');
+    try { const r0 = sh.getLastRow() + 1; sh.getRange(r0, 1, add.length, K.length).setNumberFormat('@').setValues(add.map(row)); SpreadsheetApp.flush(); }
+    finally { lock.releaseLock(); }
+  }
+  delete CACHE.results;
+  if (upd.length || add.length) bust((upd[0] || add[0]).owner);
+}
 // แถวที่คอลัมน์ col (1-based) = value: ใช้ TextFinder หาแถว แล้วอ่านเฉพาะช่วงที่ครอบแถวเหล่านั้น
 function rowsWhere(t, col, value) {
   if (CACHE[t]) return CACHE[t].filter((x) => x[TABS[t][col - 1]] === value);
@@ -96,7 +118,8 @@ function put(t, o, row) {
 }
 function del(t, rowsToDel) {
   const sh = sheet(t);
-  rowsToDel.filter(Boolean).forEach((r) => sh.getRange(r, 1, 1, TABS[t].length).clearContent()); // ล้างแทนลบ: แถวอื่นไม่เลื่อนตำแหน่ง
+  const L = String.fromCharCode(64 + TABS[t].length), list = rowsToDel.filter(Boolean).map((r) => 'A' + r + ':' + L + r);
+  if (list.length) sh.getRangeList(list).clearContent(); // ล้างแทนลบ (ครั้งเดียวทุกแถว): แถวอื่นไม่เลื่อนตำแหน่ง
   delete CACHE[t];
   if (t === 'users') SC.remove('rows_users');
 }
@@ -111,8 +134,8 @@ function pwHash(salt, pw) {
   return h;
 }
 function secret() {
-  let s = P.getProperty('TOKEN_SECRET');
-  if (!s) { s = Utilities.getUuid() + Utilities.getUuid(); P.setProperty('TOKEN_SECRET', s); }
+  let s = prop('TOKEN_SECRET');
+  if (!s) { s = Utilities.getUuid() + Utilities.getUuid(); setProp('TOKEN_SECRET', s); }
   return s;
 }
 function sign(s) { return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(s, secret())).replace(/=+$/, ''); }
@@ -144,12 +167,12 @@ function touch(u, force) {
 const ADMINS = ['tanaphon@wangchan.ac.th'];
 // OAuth Client ID (เว็บ) สำหรับปุ่ม "เข้าสู่ระบบด้วย Google" — ตั้งใน Script property GOOGLE_CLIENT_ID หรือใส่ตรงนี้
 const GOOGLE_CLIENT_ID_DEFAULT = '812512736977-fsoaf8vedlrq1ke7mp7nnegj71qfj8fr.apps.googleusercontent.com';
-const googleClientId = () => P.getProperty('GOOGLE_CLIENT_ID') || GOOGLE_CLIENT_ID_DEFAULT;
-function adminList() { return ADMINS.concat(String(P.getProperty('ADMIN_EMAILS') || '').split(',')).map((s) => s.trim().toLowerCase()).filter(Boolean); }
+const googleClientId = () => prop('GOOGLE_CLIENT_ID') || GOOGLE_CLIENT_ID_DEFAULT;
+function adminList() { return ADMINS.concat(String(prop('ADMIN_EMAILS') || '').split(',')).map((s) => s.trim().toLowerCase()).filter(Boolean); }
 const isAdmin = (u) => !!u && adminList().indexOf(String(u.username).toLowerCase()) >= 0;
 const pub = (u) => ({ id: u.id, username: u.username, name: u.name, admin: isAdmin(u), hasPassword: !!u.hash });
 const USER_RE = /^([a-z0-9._-]{3,30}|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})$/;
-function regMode() { const m = P.getProperty('REG_MODE'); return ['code', 'closed', 'approve'].indexOf(m) >= 0 ? m : (P.getProperty('REG_CODE') ? 'code' : 'open'); }
+function regMode() { const m = prop('REG_MODE'); return ['code', 'closed', 'approve'].indexOf(m) >= 0 ? m : (prop('REG_CODE') ? 'code' : 'open'); }
 function requireAdmin(p) { const u = auth(p); if (!isAdmin(u)) fail('เฉพาะผู้ดูแลระบบ'); return u; }
 // ชุดข้อสอบที่ผู้ใช้นี้เข้าถึงได้ (เจ้าของ หรือ แอดมิน)
 function examFor(u, id) {
@@ -205,7 +228,7 @@ function run(p) {
       if (!u) {
         const m = regMode(), adminReg = adminList().indexOf(email) >= 0;
         if (!adminReg && m === 'closed') fail('ปิดรับสมัครชั่วคราว — ติดต่อผู้ดูแลระบบ');
-        if (!adminReg && m === 'code' && String(p.code || '').trim() !== String(P.getProperty('REG_CODE') || '')) fail('ผู้ใช้ใหม่ต้องใส่รหัสสมัครใช้งานก่อนกดปุ่ม Google', false);
+        if (!adminReg && m === 'code' && String(p.code || '').trim() !== String(prop('REG_CODE') || '')) fail('ผู้ใช้ใหม่ต้องใส่รหัสสมัครใช้งานก่อนกดปุ่ม Google', false);
         u = { id: uid(), username: email, name: String(t.name || email.split('@')[0]).slice(0, 60), salt: uid() + uid(), hash: '', created: now(),
           status: m === 'approve' && !adminReg ? 'pending' : 'active', lastSeen: now() };
         put('users', u); created = true;
@@ -217,7 +240,7 @@ function run(p) {
     case 'register': {
       const m = regMode(), adminReg = adminList().indexOf(uname) >= 0;
       if (!adminReg && m === 'closed') fail('ปิดรับสมัครชั่วคราว — ติดต่อผู้ดูแลระบบ');
-      if (!adminReg && m === 'code' && String(p.code || '').trim() !== String(P.getProperty('REG_CODE') || '')) fail('รหัสสมัครใช้งานไม่ถูกต้อง');
+      if (!adminReg && m === 'code' && String(p.code || '').trim() !== String(prop('REG_CODE') || '')) fail('รหัสสมัครใช้งานไม่ถูกต้อง');
       if (!USER_RE.test(uname) || uname.length > 80) fail('ชื่อผู้ใช้ใช้ a-z 0-9 . _ - ยาว 3–30 ตัว หรือใช้อีเมล');
       if (String(p.password || '').length < 6) fail('รหัสผ่านอย่างน้อย 6 ตัว');
       if (rows('users').some((u) => u.username === uname)) fail('ชื่อผู้ใช้นี้มีคนใช้แล้ว');
@@ -286,6 +309,7 @@ function run(p) {
     case 'saveResults': {
       const e = examFor(auth(p), p.examId);
       const all = resultsOf(e.id), t = now(), saved = [];
+      const upd = [], add = [];
       (p.rows || []).slice(0, 300).forEach((r) => {
         const sid = String(r.sid || '').slice(0, 20);
         let x = (r.id && all.find((y) => y.id === r.id)) || (sid && sid.indexOf('?') < 0 && all.find((y) => y.sid === sid));
@@ -293,11 +317,12 @@ function run(p) {
           ans: String(r.ans || '').slice(0, 200), score: +r.score || 0, updated: t };
         // คะแนนข้อเขียน: ถ้าไม่ส่งมา (เช่น ตรวจปรนัยซ้ำ) ให้คงค่าเดิมไว้
         o.extra = Array.isArray(r.w) ? JSON.stringify({ w: r.w.slice(0, 40).map((v) => (v === '' || v == null ? '' : +v)) }) : (x ? x.extra : '');
-        if (x && !x._row) { const f = findRow('results', x.id); x._row = f ? f._row : 0; }
-        if (x && x._row) { o.id = x.id; o.created = x.created; put('results', o, x._row); Object.assign(x, o); }
-        else { o.id = uid(); o.created = t; put('results', o); o._row = 0; all.push(o); }
-        saved.push(clean(o));
+        if (x && x._row) { o.id = x.id; o.created = x.created; o._row = x._row; Object.assign(x, o); if (upd.indexOf(x) < 0) upd.push(x); }
+        else if (x) { Object.assign(x, o); } // ซ้ำในชุดเดียวกัน (แถวใหม่) → ใช้ค่าล่าสุด
+        else { o.id = uid(); o.created = t; all.push(o); add.push(o); }
+        saved.push(clean(x || o));
       });
+      writeResults(upd, add);
       if (p.sheetRows && p.sheetRows.length) AFTER.push(() => writeSheetRows(e, p.sheetHeader, p.sheetRows));
       return { ok: true, results: saved, sheetError: '' };
     }
@@ -313,7 +338,7 @@ function run(p) {
       const ex = {}, rs = {};
       rows('exams').forEach((e) => (ex[e.owner] = (ex[e.owner] || 0) + 1));
       rows('results').forEach((r) => (rs[r.owner] = (rs[r.owner] || 0) + 1));
-      return { ok: true, regMode: regMode(), regCode: P.getProperty('REG_CODE') || '',
+      return { ok: true, regMode: regMode(), regCode: prop('REG_CODE') || '',
         users: rows('users').map((u) => ({ ...pub(u), created: u.created, lastSeen: u.lastSeen, status: isAdmin(u) ? 'active' : (u.status || 'active'), exams: ex[u.id] || 0, results: rs[u.id] || 0 })) };
     }
     case 'adminUserExams': { requireAdmin(p); return { ok: true, exams: examSummaries(String(p.userId)) }; }
@@ -405,9 +430,9 @@ function run(p) {
       const m = ['open', 'code', 'closed', 'approve'].indexOf(p.mode) >= 0 ? p.mode : 'open';
       const code = String(p.code || '').trim().slice(0, 40);
       if (m === 'code' && code.length < 4) fail('รหัสสมัครอย่างน้อย 4 ตัว');
-      P.setProperty('REG_MODE', m);
-      if (m === 'code') P.setProperty('REG_CODE', code);
-      return { ok: true, regMode: m, regCode: P.getProperty('REG_CODE') || '' };
+      setProp('REG_MODE', m);
+      if (m === 'code') setProp('REG_CODE', code);
+      return { ok: true, regMode: m, regCode: prop('REG_CODE') || '' };
     }
   }
   fail('ไม่รู้จักคำสั่ง');
@@ -416,7 +441,7 @@ function run(p) {
 // อีเมลบัญชีระบบ (เจ้าของสคริปต์) ที่ครูต้องแชร์โฟลเดอร์/ชีตให้
 function serviceEmail() {
   try { const e = Session.getEffectiveUser().getEmail(); if (e) return e; } catch (x) {}
-  return P.getProperty('SERVICE_EMAIL') || ADMINS[0];
+  return prop('SERVICE_EMAIL') || ADMINS[0];
 }
 // แท็บละห้อง (ชื่อแท็บ = ห้อง เช่น ม.5/1; ไม่ระบุห้อง → แท็บ "คะแนน")
 // A เลขที่ · B เลขประจำตัว · C ชื่อ-สกุล · D… คะแนน (หัวตารางส่งมาจากหน้าเว็บ)
